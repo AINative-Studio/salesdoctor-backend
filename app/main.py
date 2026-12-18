@@ -7,6 +7,7 @@ from fastapi import FastAPI
 # connections/sync endpoints can dispatch to it.
 import app.connectors.hubspot  # noqa: F401
 import app.connectors.salesforce  # noqa: F401 - SD-66: registers the "salesforce" connector
+import app.connectors.slack  # noqa: F401 - SD-57: registers the "slack" connector
 import app.connectors.stripe_connector  # noqa: F401 - SD-15: registers the "stripe" connector
 import app.connectors.zendesk  # noqa: F401 - SD-65: registers the "zendesk" connector
 from app.routers.cleaning_rules import router as cleaning_rules_router
@@ -19,6 +20,7 @@ from app.routers.metrics_funnel import router as metrics_funnel_router
 from app.routers.moves import router as moves_router
 from app.routers.report_template import router as report_template_router
 from app.routers.showcase import router as showcase_router
+from app.routers.slack_channels import router as slack_channels_router
 from app.routers.weekly_report_imports import router as weekly_report_imports_router
 
 app = FastAPI(title="Sales Doctor")
@@ -32,6 +34,7 @@ app.include_router(metrics_funnel_router)
 app.include_router(moves_router)
 app.include_router(report_template_router)
 app.include_router(showcase_router)
+app.include_router(slack_channels_router)
 app.include_router(weekly_report_imports_router)
 
 

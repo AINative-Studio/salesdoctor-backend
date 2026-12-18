@@ -21,7 +21,10 @@ import httpx
 from app.connectors.registry import CONNECTOR_REGISTRY
 from app.connectors.slack import SlackConnector
 from app.stores.slack_channel_allowlist import (
+    approve_channel,
     approved_channels_for_company,
+    is_channel_approved,
+    revoke_channel,
     set_approved_channels,
     slack_channel_allowlist_store,
 )
@@ -175,6 +178,24 @@ def test_test_connection_false_when_slack_reports_not_ok(respx_mock):
     assert asyncio.run(connector.test_connection()) is False
 
 
+def test_test_connection_false_on_non_200_response(respx_mock):
+    respx_mock.get("https://slack.com/api/conversations.list").mock(
+        return_value=httpx.Response(401, json={"ok": False, "error": "invalid_auth"})
+    )
+    connector = SlackConnector(api_key="xoxb-bad-token", company_id="company-x")
+
+    assert asyncio.run(connector.test_connection()) is False
+
+
+def test_test_connection_false_on_network_error(respx_mock):
+    respx_mock.get("https://slack.com/api/conversations.list").mock(
+        side_effect=httpx.ConnectError("boom")
+    )
+    connector = SlackConnector(api_key="xoxb-test-token", company_id="company-x")
+
+    assert asyncio.run(connector.test_connection()) is False
+
+
 def test_approved_channels_are_isolated_per_company_row_level_security(respx_mock):
     """DoD: Row-level security test passes.
 
@@ -192,3 +213,46 @@ def test_approved_channels_are_isolated_per_company_row_level_security(respx_moc
     connector_b = SlackConnector(api_key="xoxb-test-token", company_id="company-b")
     rows_b = asyncio.run(_collect(connector_b))
     assert rows_b == []
+
+
+def test_fetch_rows_with_no_company_id_yields_nothing(respx_mock):
+    """A connector built with no company_id has no allow-list to consult
+    at all, so it must never read a channel it cannot scope."""
+    _mock_slack_api(respx_mock)
+    connector = SlackConnector(api_key="xoxb-test-token", company_id=None)
+
+    rows = asyncio.run(_collect(connector))
+
+    assert rows == []
+    assert respx_mock.calls == []
+
+
+def test_approve_channel_adds_to_the_companys_set():
+    approve_channel("company-x", "C_A")
+    approve_channel("company-x", "C_B")
+
+    assert approved_channels_for_company("company-x") == {"C_A", "C_B"}
+    assert is_channel_approved("company-x", "C_A") is True
+    assert is_channel_approved("company-x", "C_NOT_APPROVED") is False
+
+
+def test_approve_channel_is_idempotent():
+    approve_channel("company-x", "C_A")
+    approve_channel("company-x", "C_A")
+
+    assert approved_channels_for_company("company-x") == {"C_A"}
+
+
+def test_revoke_channel_removes_a_previously_approved_channel():
+    approve_channel("company-x", "C_A")
+    approve_channel("company-x", "C_B")
+
+    revoke_channel("company-x", "C_A")
+
+    assert approved_channels_for_company("company-x") == {"C_B"}
+
+
+def test_revoke_channel_never_approved_is_a_safe_no_op():
+    revoke_channel("company-x", "C_NEVER_APPROVED")
+
+    assert approved_channels_for_company("company-x") == set()
