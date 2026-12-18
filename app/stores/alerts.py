@@ -27,15 +27,27 @@ store module in this repo.
 Alerts themselves are append-only (same rule as kpi_history_store and
 sync_runs_store): publishing never overwrites a prior alert, only adds a
 new one.
+
+SD-37 adds a `status` field (open/acknowledged/resolved) on top of that
+same record, plus `set_alert_status` to change it — the one field on the
+Alert that is mutable, same convention as moves_store's `done` flag
+(SD-34). Only the manual half of SD-37's AC lives here: a person
+acknowledging or resolving an alert. The other half of that AC — an alert
+auto-closing when its KPI returns to green — needs SD-36's rule content
+(which KPI/threshold each alert watches, what "green" means for it)
+before it can call this same `set_alert_status`; that wiring is SD-36's
+follow-up, not a new mechanism.
 """
 import asyncio
 import uuid
 from datetime import datetime, timezone
-from typing import Dict, List
+from typing import Dict, List, Literal
 
 from pydantic import BaseModel, Field
 
 KEEPALIVE_SECONDS = 30
+
+AlertStatus = Literal["open", "acknowledged", "resolved"]
 
 
 class Alert(BaseModel):
@@ -45,6 +57,7 @@ class Alert(BaseModel):
     company_id: str
     message: str
     severity: str = "info"
+    status: AlertStatus = "open"
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -63,6 +76,30 @@ def alerts_for_company(company_id: str) -> List[Alert]:
     strictly by company_id — never reachable via another company's id.
     """
     return list(alerts_store.get(company_id, []))
+
+
+def get_alert(company_id: str, alert_id: str) -> Alert | None:
+    """One company's alert by id, or None if it doesn't exist for that
+    company. Scoped strictly by company_id — an alert_id that belongs to
+    a different company is never returned (row-level security; SD-37)."""
+    for alert in alerts_store.get(company_id, []):
+        if alert.id == alert_id:
+            return alert
+    return None
+
+
+def set_alert_status(company_id: str, alert_id: str, status: AlertStatus) -> Alert | None:
+    """Change one alert's status (SD-37 AC: "A person can also
+    acknowledge or resolve it"). `status` is a single field on the shared
+    alert record, not per-viewer state, so this write is immediately
+    visible to every subsequent read of this alert, by anyone — same
+    convention as moves_store.set_move_done. Returns the updated alert, or
+    None if no such alert exists for this company."""
+    alert = get_alert(company_id, alert_id)
+    if alert is None:
+        return None
+    alert.status = status
+    return alert
 
 
 def subscribe(company_id: str) -> "asyncio.Queue":
