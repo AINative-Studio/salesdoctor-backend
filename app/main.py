@@ -2,10 +2,11 @@ from datetime import datetime, timezone
 
 from fastapi import FastAPI
 
-# SD-13: imported for its @register_connector side effect — this is what
-# puts "hubspot" into app.connectors.registry.CONNECTOR_REGISTRY so the
-# shared connections/sync endpoints can dispatch to it.
+# Imported for their @register_connector side effect — this is what puts
+# each tool into app.connectors.registry.CONNECTOR_REGISTRY so the shared
+# connections/sync endpoints can dispatch to it.
 import app.connectors.hubspot  # noqa: F401
+import app.connectors.stripe_connector  # noqa: F401 - SD-15: registers the "stripe" connector
 from app.routers.cleaning_rules import router as cleaning_rules_router
 from app.routers.companies import router as companies_router
 from app.routers.connections import router as connections_router
