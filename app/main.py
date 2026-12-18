@@ -24,6 +24,7 @@ import app.connectors.zeropipeline  # noqa: F401 - SD-85: registers the "zeropip
 from app.routers.accounts import router as accounts_router
 from app.routers.agreed_changes import router as agreed_changes_router
 from app.routers.alert_drafts import router as alert_drafts_router
+from app.routers.alert_rules import router as alert_rules_router
 from app.routers.alerts import router as alerts_router
 from app.routers.build_log import router as build_log_router
 from app.routers.churn_risk import router as churn_risk_router
@@ -62,6 +63,7 @@ app.include_router(accounts_router)
 app.include_router(agreed_changes_router)
 app.include_router(alerts_router)
 app.include_router(alert_drafts_router)
+app.include_router(alert_rules_router)
 app.include_router(companies_router)
 app.include_router(build_log_router)
 app.include_router(churn_risk_router)

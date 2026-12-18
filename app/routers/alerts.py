@@ -100,6 +100,7 @@ from fastapi.responses import StreamingResponse
 
 from app.auth.ainative_auth import require_ainative_user
 from app.connectors.rlhf_feedback import RlhfFeedbackError, log_interaction, submit_feedback
+from app.stores.alert_rules import record_rule_vote
 from app.stores.alert_votes import Vote, get_vote_record, record_vote
 from app.stores.alerts import (
     KEEPALIVE_SECONDS,
@@ -224,6 +225,12 @@ async def vote_on_alert(
     vote reuses that same interaction_id (app/stores/alert_votes.py)
     and only submits a new feedback entry, so re-voting never creates a
     duplicate interaction in core.
+
+    SD-60: when this alert carries a rule_id, the vote also tallies
+    against that rule (app/stores/alert_rules.py), which may quiet it
+    once Toby's vote-count/ratio thresholds are crossed. An alert with
+    no rule_id (rule_id is None) never touches any rule — there is
+    nothing to attribute the vote to.
     """
     _require_company(company_id)
 
@@ -265,4 +272,8 @@ async def vote_on_alert(
         )
 
     record = record_vote(company_id, alert_id, body.vote, interaction_id)
+
+    if alert.rule_id is not None:
+        record_rule_vote(company_id, alert.rule_id, body.vote)
+
     return VoteAlertResponse(vote=record["vote"])
