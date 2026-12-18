@@ -199,11 +199,14 @@ def test_disabled_strip_rule_removes_nothing_and_reports_zero():
         ],
         stage_map={},
     )
-    result = apply_cleaning_rules(_rows(), rules)
+    # Matches ONLY strip_test_rows (external domain, so strip_internal_rows
+    # doesn't also claim it) — isolates the effect of disabling one rule.
+    rows = [{"id": "t1", "email": "qa+test1@external-test-domain.com", "company_name": "Test Account", "stage": "new"}]
+    result = apply_cleaning_rules(rows, rules)
     counts = {rc.rule_id: rc.rows_removed for rc in result.rule_counts}
     assert counts["strip_test_rows"] == 0
     # The row that would have matched strip_test_rows now survives.
-    assert "2" in {row["id"] for row in result.rows}
+    assert "t1" in {row["id"] for row in result.rows}
 
 
 # --- POST /companies/{id}/cleaning-rules/preview ------------------------
