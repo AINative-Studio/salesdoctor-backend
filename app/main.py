@@ -38,6 +38,7 @@ from app.routers.metrics_funnel import router as metrics_funnel_router
 from app.routers.moves import router as moves_router
 from app.routers.portfolio import router as portfolio_router
 from app.routers.report_edits import router as report_edits_router
+from app.routers.report_recipients import router as report_recipients_router
 from app.routers.report_template import router as report_template_router
 from app.routers.reports import router as reports_router
 from app.routers.setup_progress import router as setup_progress_router
@@ -67,6 +68,7 @@ app.include_router(metrics_funnel_router)
 app.include_router(moves_router)
 app.include_router(portfolio_router)
 app.include_router(report_edits_router)
+app.include_router(report_recipients_router)
 app.include_router(report_template_router)
 app.include_router(reports_router)
 app.include_router(setup_progress_router)
