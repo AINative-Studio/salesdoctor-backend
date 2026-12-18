@@ -11,6 +11,7 @@ import app.connectors.salesforce  # noqa: F401 - SD-66: registers the "salesforc
 import app.connectors.slack  # noqa: F401 - SD-57: registers the "slack" connector
 import app.connectors.stripe_connector  # noqa: F401 - SD-15: registers the "stripe" connector
 import app.connectors.zendesk  # noqa: F401 - SD-65: registers the "zendesk" connector
+import app.connectors.zero_invoice  # noqa: F401 - SD-96: registers the "zero_invoice" connector
 from app.routers.cleaning_rules import router as cleaning_rules_router
 from app.routers.companies import router as companies_router
 from app.routers.connections import router as connections_router
