@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.auth.ainative_auth import require_ainative_user
 from app.stores.companies import companies_store
+from app.stores.members import members_store
 
 router = APIRouter()
 
@@ -35,4 +36,16 @@ async def create_company(
         owner_email=user["email"],
     )
     companies_store[company.id] = company.model_dump()
+
+    # SD-05: the creator is the company's first member, as Executive — the
+    # CEO/owner role in the fixed Sales-Doctor role enum.
+    member_id = str(uuid.uuid4())
+    members_store[company.id] = {
+        member_id: {
+            "id": member_id,
+            "user_id": user["user_id"],
+            "email": user["email"],
+            "role": "Executive",
+        }
+    }
     return company
