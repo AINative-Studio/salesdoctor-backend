@@ -1,6 +1,18 @@
 """SD-15: As a company, I want a Stripe connector, so that subscriptions,
 revenue and churn flow in.
 
+SD-27 addendum: each synced subscription row now also carries the
+billing fields GRR/NRR need to compute Monthly Recurring Revenue --
+`amount` (the subscription's first price item's unit amount, in cents),
+`currency`, `interval` ("month"/"year", from that price's
+`recurring.interval`), `created` and `canceled_at` (both ISO-8601,
+converted from Stripe's Unix-timestamp fields). All of this is read from
+the same `/v1/subscriptions` GET call SD-15 already makes
+(https://stripe.com/docs/api/subscriptions/object) -- no new endpoint,
+no new scope, still read-only. A subscription with no billing item
+present (unexpected, but not assumed impossible) stores `amount`/
+`interval` as None rather than guessing a number or crashing the sync.
+
 core's `stripe_revenue.py` (core/src/backend/app/api/v1/ledger/
 stripe_revenue.py, per this story's "Code to reuse" note) confirms the
 real shape to adapt: a per-org Stripe Restricted API key (`rk_...`),
@@ -39,6 +51,7 @@ raw subscription/charge objects, same as BaseConnector's own contract.
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from typing import AsyncGenerator, Optional
 
 import httpx
@@ -135,6 +148,35 @@ class StripeConnector(BaseConnector):
         if self._company_id is not None:
             upsert_record(self._company_id, self.tool, record_type, external_id, data)
 
+    @staticmethod
+    def _unix_to_iso(raw: Optional[int]) -> Optional[str]:
+        """Stripe timestamps are Unix seconds; stored as ISO-8601 UTC so
+        every consumer (e.g. app/metrics/retention.py) parses one
+        consistent string format. None stays None -- never guessed."""
+        if raw is None:
+            return None
+        return datetime.fromtimestamp(raw, tz=timezone.utc).isoformat()
+
+    @staticmethod
+    def _billing_fields(subscription: dict) -> dict:
+        """Read the subscription's first price item for its recurring
+        amount/currency/interval (SD-27). A subscription with no items
+        present reports amount/currency/interval as None rather than
+        guessing -- per code-quality.md, a value that cannot be read is
+        reported as missing, never fabricated.
+        """
+        items = (subscription.get("items") or {}).get("data") or []
+        if not items:
+            return {"amount": None, "currency": None, "interval": None}
+
+        price = items[0].get("price") or {}
+        recurring = price.get("recurring") or {}
+        return {
+            "amount": price.get("unit_amount"),
+            "currency": price.get("currency"),
+            "interval": recurring.get("interval"),
+        }
+
     async def fetch_rows(self) -> AsyncGenerator[dict, None]:
         api_key = self._require_readonly_key()
 
@@ -145,6 +187,9 @@ class StripeConnector(BaseConnector):
                     "external_id": subscription["id"],
                     "status": subscription.get("status"),
                     "customer": subscription.get("customer"),
+                    "created": self._unix_to_iso(subscription.get("created")),
+                    "canceled_at": self._unix_to_iso(subscription.get("canceled_at")),
+                    **self._billing_fields(subscription),
                 }
                 self._store("subscription", subscription["id"], row)
                 yield row
