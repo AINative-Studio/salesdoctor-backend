@@ -1,15 +1,20 @@
 """SD-72: As a founder, I want to build a monthly report from live data,
 so that I don't rebuild it by hand.
 
-SD-75 (#82, this story): As a founder, I want to approve one version, so
-that nothing goes out unseen — the approval action on top of SD-72's
-saved report.
+SD-75 (#82): As a founder, I want to approve one version, so that
+nothing goes out unseen — the approval action on top of SD-72's saved
+report.
+
+SD-77 (#84, this story): As a founder, I want approved reports kept, so
+that I can find them later. AC: "Each approved report and its figures
+are stored and downloadable as a spreadsheet."
 
 Endpoints:
 - POST /companies/{id}/reports              build and save a new report
 - GET  /companies/{id}/reports              list this company's saved reports
 - GET  /companies/{id}/reports/{report_id}  one saved report's detail
-- POST /companies/{id}/reports/{report_id}/approve  approve this version (SD-75)
+- POST /companies/{id}/reports/{report_id}/approve   approve this version (SD-75)
+- GET  /companies/{id}/reports/{report_id}/download  download the approved version as CSV (SD-77)
 
 "Code to reuse" on the SD-72 issue names core's
 src/backend/app/api/v1/ledger/reporting.py (`create_report`/`get_report`)
@@ -31,25 +36,43 @@ is reachable end-to-end (`POST /signatures` then `POST /signatures/
 actually lists — see app/connectors/document_signatures.py's module
 docstring.
 
+The SD-77 issue's "Code to reuse" names core's ledger reporting.py
+`download_report` endpoint, flagging its format as unverified. Read
+directly (core/src/backend/app/api/v1/ledger/reporting.py) and
+confirmed: it returns the report as CSV (`Response(media_type=
+"text/csv", ...)` with a `Content-Disposition: attachment` header) —
+CSV is itself a spreadsheet format (opens directly in Excel/Sheets/
+Numbers), not a gap requiring a new library (e.g. an .xlsx writer) this
+repo doesn't depend on. The download endpoint below follows that same
+Response/media-type/Content-Disposition shape, built from this
+service's own already-saved `Report.figures` (SD-72) rather than a new
+number source.
+
 DoD:
-- Starts with a failing test: tests/test_reports.py's (SD-72) and
-  tests/test_report_approval.py's (SD-75) red commits.
-- Read-only connectors: the GET/POST-report endpoints never call a
-  connector directly — they read this service's own already-saved
-  kpi_history_store, same as kpi_trend.py (SD-22). The approve endpoint
-  is not a BaseConnector-style read-only connector at all — it is a
-  write call to core's platform e-signature service, which is the AC's
-  own explicit requirement ("Approval is recorded with the platform
-  e-signature service").
+- Starts with a failing test: tests/test_reports.py's (SD-72),
+  tests/test_report_approval.py's (SD-75) and
+  tests/test_report_download.py's (SD-77) red commits.
+- Read-only connectors: the GET/POST-report and download endpoints
+  never call a connector directly — they read this service's own
+  already-saved kpi_history_store (via Report.figures), same as
+  kpi_trend.py (SD-22). The approve endpoint is not a BaseConnector-
+  style read-only connector at all — it is a write call to core's
+  platform e-signature service, which is the AC's own explicit
+  requirement ("Approval is recorded with the platform e-signature
+  service").
 - No AI arithmetic: every figure is a stored reading looked up verbatim
   (app/stores/reports.py's `_build_figure`) — no model call touches a
-  report number, including the approval flow (no model is called at
-  all here).
+  report number, including the approval and download flows (no model
+  is called at all here).
 - Row-level security test passes: reports are created, listed,
-  fetched and approved strictly by company_id (tests/test_reports.py,
-  tests/test_report_approval.py).
+  fetched, approved and downloaded strictly by company_id
+  (tests/test_reports.py, tests/test_report_approval.py,
+  tests/test_report_download.py).
 """
-from fastapi import APIRouter, Depends, HTTPException, status
+import csv
+import io
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, Field
 
 from app.auth.ainative_auth import require_ainative_user
@@ -139,6 +162,80 @@ async def get_company_report(
     if report is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Report not found")
     return report
+
+
+@router.get(
+    "/companies/{company_id}/reports/{report_id}/download",
+    response_model=None,
+)
+async def get_company_report_download(
+    company_id: str,
+    report_id: str,
+    user: dict = Depends(require_ainative_user),
+) -> Response:
+    """SD-77: download this report's figures as a CSV spreadsheet (AC:
+    "Each approved report and its figures are stored and downloadable
+    as a spreadsheet.").
+
+    404s when the report id doesn't exist or belongs to a different
+    company — scoped strictly by company_id, same row-level isolation
+    as every other endpoint on this router (`get_report` only ever
+    looks the report up through this company's own bucket).
+
+    "Each **approved** report" — a report with no recorded approval is
+    rejected with 409 before any file is built, same pattern as
+    app/routers/report_recipients.py's "only the approved version
+    sends" 409 (SD-76), rather than leaving the caller to remember to
+    check first.
+    """
+    _require_company(company_id)
+
+    report = get_report(company_id, report_id)
+    if report is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Report not found")
+
+    if report.approval is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "This report version has not been approved yet",
+        )
+
+    content = _report_csv_bytes(report)
+    safe_period = "".join(
+        c if c.isalnum() or c in ("-", "_") else "_" for c in report.period
+    )
+    filename = f"report-{safe_period}-{report.id}.csv"
+
+    return Response(
+        content=content,
+        media_type="text/csv",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+def _report_csv_bytes(report: Report) -> bytes:
+    """This report's own already-saved figures, rendered verbatim as
+    CSV rows — no number here is recomputed or touched by a model (DoD:
+    "No AI arithmetic"), same figures `_build_figure` already saved on
+    this exact report version. A figure with no stored reading shows as
+    the literal string "missing" (code-quality.md: "a value that
+    couldn't be computed shows as missing, never silently as zero"),
+    never a fabricated 0.
+    """
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(["label", "kpi", "value", "source", "pulled_at"])
+    for figure in report.figures:
+        writer.writerow(
+            [
+                figure.label,
+                figure.kpi,
+                "missing" if figure.value is None else figure.value,
+                figure.source or "missing",
+                figure.pulled_at.isoformat() if figure.pulled_at else "missing",
+            ]
+        )
+    return buffer.getvalue().encode("utf-8")
 
 
 @router.post(
