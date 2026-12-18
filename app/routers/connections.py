@@ -1,20 +1,27 @@
 """SD-11: One shared connector contract, exposed per-company.
+SD-12: GET /companies/{id}/sync-runs, a log of every sync run.
 
 Endpoints:
 - POST /companies/{id}/connections/{tool}/sync
 - GET  /companies/{id}/connections/{tool}/status
+- GET  /companies/{id}/sync-runs
 
-Every tool is reached through the same two routes, dispatching to
-whichever connector is registered under `{tool}` (app/connectors/registry.py)
-— adding a new tool never means adding a new route.
+Every tool is reached through the same two connection routes, dispatching
+to whichever connector is registered under `{tool}`
+(app/connectors/registry.py) — adding a new tool never means adding a new
+route. The sync-runs log reads the same SD-11 store across every tool for
+one company, so admins can see what ran and what failed without picking a
+tool first.
 """
+from typing import List
+
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.auth.ainative_auth import require_ainative_user
 from app.connectors.base import ConnectorStatus, SyncRun
 from app.connectors.registry import CONNECTOR_REGISTRY
 from app.stores.companies import companies_store
-from app.stores.sync_runs import latest_run, record_run
+from app.stores.sync_runs import all_runs, latest_run, record_run
 
 router = APIRouter()
 
@@ -58,3 +65,19 @@ async def connection_status(
     _require_connector(tool)
 
     return ConnectorStatus(tool=tool, last_sync=latest_run(company_id, tool))
+
+
+@router.get("/companies/{company_id}/sync-runs", response_model=List[SyncRun])
+async def list_sync_runs(
+    company_id: str,
+    user: dict = Depends(require_ainative_user),
+) -> List[SyncRun]:
+    """SD-12: a log of every sync run for this company, across every tool.
+
+    Each run shows time (started_at/ended_at), tool, rows_read and error —
+    all_runs() reads the SD-11 store, which only ever appends, so a failed
+    run is simply the next entry and never erases an earlier good run's
+    record.
+    """
+    _require_company(company_id)
+    return all_runs(company_id)
