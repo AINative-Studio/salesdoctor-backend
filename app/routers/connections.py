@@ -32,9 +32,9 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
 
 from app.auth.ainative_auth import require_ainative_user
-from app.connectors.base import ConnectorStatus, SyncRun
+from app.connectors.base import BaseConnector, ConnectorStatus, SyncRun
 from app.connectors.registry import CONNECTOR_REGISTRY
-from app.credential_vault import encrypt_value, mask_value
+from app.credential_vault import decrypt_value, encrypt_value, mask_value
 from app.stores.companies import companies_store
 from app.stores.connection_credentials import connection_credentials_store
 from app.stores.sync_runs import all_runs, latest_run, record_run
@@ -81,6 +81,25 @@ def _require_connector(tool: str):
     return connector_cls
 
 
+def _instantiate_connector(connector_cls, company_id: str, tool: str) -> BaseConnector:
+    """Build a connector instance for one company's sync/status/test call.
+
+    A connector that takes a per-company API key (like HubSpotConnector)
+    gets the company's own saved, decrypted credential — never another
+    company's (row-level isolation, same scoping as the credential store
+    itself). Older stub connectors with a no-arg constructor still build
+    exactly as before; SD-11's contract never required a constructor
+    signature, so this stays backward compatible with every connector
+    already registered.
+    """
+    credential = connection_credentials_store.get((company_id, tool))
+    api_key = decrypt_value(credential["encrypted_value"]) if credential else None
+    try:
+        return connector_cls(api_key=api_key, company_id=company_id)
+    except TypeError:
+        return connector_cls()
+
+
 @router.get("/companies/{company_id}/connections", response_model=ConnectionList)
 async def list_connections(
     company_id: str,
@@ -90,7 +109,7 @@ async def list_connections(
 
     summaries: list[ConnectionSummary] = []
     for tool, connector_cls in CONNECTOR_REGISTRY.items():
-        connector = connector_cls()
+        connector = _instantiate_connector(connector_cls, company_id, tool)
         reachable = await connector.test_connection()
         summaries.append(
             ConnectionSummary(
@@ -153,7 +172,7 @@ async def sync_connection(
     _require_company(company_id)
     connector_cls = _require_connector(tool)
 
-    connector = connector_cls()
+    connector = _instantiate_connector(connector_cls, company_id, tool)
     run = await connector.sync()
     # Scoped strictly by company_id so one company's runs are never
     # reachable through another company's id (row-level isolation).
