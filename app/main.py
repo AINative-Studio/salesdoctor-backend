@@ -27,6 +27,7 @@ from app.routers.alert_drafts import router as alert_drafts_router
 from app.routers.alert_rules import router as alert_rules_router
 from app.routers.alerts import router as alerts_router
 from app.routers.build_log import router as build_log_router
+from app.routers.business_hours import router as business_hours_router
 from app.routers.churn_risk import router as churn_risk_router
 from app.routers.cleaning_rules import router as cleaning_rules_router
 from app.routers.coach_chat import router as coach_chat_router
@@ -56,6 +57,7 @@ from app.routers.reports import router as reports_router
 from app.routers.setup_progress import router as setup_progress_router
 from app.routers.showcase import router as showcase_router
 from app.routers.slack_channels import router as slack_channels_router
+from app.routers.speed_to_lead import router as speed_to_lead_router
 from app.routers.weekly_report_imports import router as weekly_report_imports_router
 
 app = FastAPI(title="Sales Doctor")
@@ -66,6 +68,7 @@ app.include_router(alert_drafts_router)
 app.include_router(alert_rules_router)
 app.include_router(companies_router)
 app.include_router(build_log_router)
+app.include_router(business_hours_router)
 app.include_router(churn_risk_router)
 app.include_router(cleaning_rules_router)
 app.include_router(coach_chat_router)
@@ -94,6 +97,7 @@ app.include_router(reports_router)
 app.include_router(setup_progress_router)
 app.include_router(showcase_router)
 app.include_router(slack_channels_router)
+app.include_router(speed_to_lead_router)
 app.include_router(weekly_report_imports_router)
 
 
