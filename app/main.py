@@ -6,6 +6,7 @@ from fastapi import FastAPI
 # each tool into app.connectors.registry.CONNECTOR_REGISTRY so the shared
 # connections/sync endpoints can dispatch to it.
 import app.connectors.hubspot  # noqa: F401
+import app.connectors.linear  # noqa: F401 - SD-91: registers the "linear" connector
 import app.connectors.salesforce  # noqa: F401 - SD-66: registers the "salesforce" connector
 import app.connectors.slack  # noqa: F401 - SD-57: registers the "slack" connector
 import app.connectors.stripe_connector  # noqa: F401 - SD-15: registers the "stripe" connector
