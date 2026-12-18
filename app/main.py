@@ -15,6 +15,7 @@ from app.routers.kpi_trend import router as kpi_trend_router
 from app.routers.members import router as members_router
 from app.routers.metrics_funnel import router as metrics_funnel_router
 from app.routers.moves import router as moves_router
+from app.routers.showcase import router as showcase_router
 from app.routers.weekly_report_imports import router as weekly_report_imports_router
 
 app = FastAPI(title="Sales Doctor")
@@ -26,6 +27,7 @@ app.include_router(kpi_trend_router)
 app.include_router(members_router)
 app.include_router(metrics_funnel_router)
 app.include_router(moves_router)
+app.include_router(showcase_router)
 app.include_router(weekly_report_imports_router)
 
 
