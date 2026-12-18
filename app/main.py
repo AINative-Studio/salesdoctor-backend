@@ -15,6 +15,7 @@ import app.connectors.slack  # noqa: F401 - SD-57: registers the "slack" connect
 import app.connectors.stripe_connector  # noqa: F401 - SD-15: registers the "stripe" connector
 import app.connectors.zendesk  # noqa: F401 - SD-65: registers the "zendesk" connector
 import app.connectors.zero_invoice  # noqa: F401 - SD-96: registers the "zero_invoice" connector
+import app.connectors.zeropipeline  # noqa: F401 - SD-85: registers the "zeropipeline" connector
 from app.routers.alerts import router as alerts_router
 from app.routers.build_log import router as build_log_router
 from app.routers.cleaning_rules import router as cleaning_rules_router
