@@ -1,11 +1,19 @@
-"""SD-73: As a founder, I want the AI to draft the commentary, so that I
-only review it.
+"""SD-73 (#80, merged): As a founder, I want the AI to draft the
+commentary, so that I only review it.
+
+SD-74 (#81, this story): As a founder, I want to edit the report by
+asking, so that changes are quick -- the conversational, multi-turn
+layer on top of SD-73's single-shot draft. Both stories share this same
+endpoint pair; SD-74 adds no new route, only the conversational-history
+and previous-period-comparison behavior inside
+app/stores/report_edits.py's `draft_commentary` (see that module's
+docstring for what's SD-73's original scope versus SD-74's addition).
 
 Endpoints:
-- POST /companies/{id}/reports/{report_id}/edits  draft new commentary
-- GET  /companies/{id}/reports/{report_id}/edits  list prior drafts
+- POST /companies/{id}/reports/{report_id}/edits  draft/revise commentary
+- GET  /companies/{id}/reports/{report_id}/edits  list prior turns
 
-"Code to reuse" on the SD-73 issue names core's existing
+"Code to reuse" on both issues names core's existing
 `POST /api/v1/chat/completions` endpoint (app/connectors/
 chat_completions.py) as the model call. The "never a number" constraint
 is enforced structurally in app/stores/report_edits.py (locked
@@ -13,18 +21,19 @@ placeholder tokens), not by prompt wording alone -- see that module's
 docstring for the full mechanism.
 
 DoD:
-- Starts with a failing test: tests/test_report_edits.py's red commit.
+- Starts with a failing test: tests/test_report_edits.py's (SD-73) and
+  tests/test_report_edit_conversation.py's (SD-74) red commits.
 - Read-only connectors: this endpoint never calls a connector directly --
   it reads this service's own already-saved reports_store (SD-72) and
-  calls core's chat-completions endpoint purely for prose, never to
-  fetch or write connector data.
-- No AI arithmetic: the model never sees a real figure value (see
-  app/stores/report_edits.py's `_build_prompt`) -- every number in the
-  final commentary is substituted in by this repo's own code after the
-  model replies.
-- Row-level security test passes: drafts are created, listed, and
+  kpi_history_store (SD-22), and calls core's chat-completions endpoint
+  purely for prose, never to fetch or write connector data.
+- No AI arithmetic: the model never sees a real figure value, current or
+  previous period (see app/stores/report_edits.py's `_build_prompt`) --
+  every number in the final commentary is substituted in by this repo's
+  own code after the model replies.
+- Row-level security test passes: drafts/turns are created, listed, and
   reachable strictly by company_id + report_id
-  (tests/test_report_edits.py).
+  (tests/test_report_edits.py, tests/test_report_edit_conversation.py).
 """
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, Field
