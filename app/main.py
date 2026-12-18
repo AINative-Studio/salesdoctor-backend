@@ -22,6 +22,7 @@ from app.routers.cleaning_rules import router as cleaning_rules_router
 from app.routers.companies import router as companies_router
 from app.routers.connections import router as connections_router
 from app.routers.enterprise_outliers import router as enterprise_outliers_router
+from app.routers.help_offers import router as help_offers_router
 from app.routers.investors import router as investors_router
 from app.routers.kpi_trend import router as kpi_trend_router
 from app.routers.mcp import router as mcp_router
@@ -43,6 +44,7 @@ app.include_router(build_log_router)
 app.include_router(cleaning_rules_router)
 app.include_router(connections_router)
 app.include_router(enterprise_outliers_router)
+app.include_router(help_offers_router)
 app.include_router(investors_router)
 app.include_router(kpi_trend_router)
 app.include_router(mcp_router)
