@@ -6,6 +6,7 @@ from fastapi import FastAPI
 # each tool into app.connectors.registry.CONNECTOR_REGISTRY so the shared
 # connections/sync endpoints can dispatch to it.
 import app.connectors.hubspot  # noqa: F401
+import app.connectors.salesforce  # noqa: F401 - SD-66: registers the "salesforce" connector
 import app.connectors.stripe_connector  # noqa: F401 - SD-15: registers the "stripe" connector
 import app.connectors.zendesk  # noqa: F401 - SD-65: registers the "zendesk" connector
 from app.routers.cleaning_rules import router as cleaning_rules_router
