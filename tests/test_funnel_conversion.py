@@ -80,13 +80,15 @@ def test_funnel_calculates_conversion_between_consecutive_stages():
     company = _create_company()
     company_id = company["id"]
 
-    # 4 deals reach "new" (raw stage with no cleaning-rule mapping, so it
-    # stays "new" verbatim), 2 of those progress to "qualified" (raw
-    # "qualifiedtobuy" maps to "qualified" via the default stage map).
+    # This is a current-stage snapshot count, not a historical funnel: a
+    # deal's one raw stage_id places it in exactly one standard stage
+    # bucket. 2 deals currently sit at "new" (raw stage with no
+    # cleaning-rule mapping, so it stays "new" verbatim); 1 deal currently
+    # sits at "qualified" (raw "qualifiedtobuy" maps to "qualified" via
+    # the default stage map).
     _add_deal(company_id, "1", "new")
     _add_deal(company_id, "2", "new")
     _add_deal(company_id, "3", "qualifiedtobuy")
-    _add_deal(company_id, "4", "qualifiedtobuy")
 
     resp = client.get(f"/companies/{company_id}/metrics/funnel")
 
@@ -94,9 +96,9 @@ def test_funnel_calculates_conversion_between_consecutive_stages():
     body = resp.json()
     stages = {s["stage"]: s for s in body["stages"]}
 
-    assert stages["new"]["deal_count"] == 4
-    assert stages["qualified"]["deal_count"] == 2
-    # Conversion INTO "qualified" from "new": 2 / 4 = 0.5
+    assert stages["new"]["deal_count"] == 2
+    assert stages["qualified"]["deal_count"] == 1
+    # Conversion INTO "qualified" from "new": 1 / 2 = 0.5
     assert stages["qualified"]["conversion_rate"] == 0.5
     # "new" is the first stage — nothing precedes it, so it has no
     # conversion rate of its own (missing, not a fabricated 1.0 or 0).
@@ -149,3 +151,25 @@ def test_funnel_is_scoped_strictly_by_company_id():
 def test_funnel_404s_for_unknown_company():
     resp = client.get("/companies/does-not-exist/metrics/funnel")
     assert resp.status_code == 404
+
+
+def test_funnel_ignores_deal_with_no_stage_id():
+    """A deal synced with no stage_id at all (not even an unmapped raw
+    id) falls outside every standard stage bucket — it must not crash the
+    count and must not be silently attributed to any stage."""
+    company = _create_company()
+    company_id = company["id"]
+
+    upsert_record(
+        company_id,
+        "hubspot",
+        "deal",
+        "1",
+        {"record_type": "deal", "external_id": "1", "stage_id": None, "name": "d", "amount": "100"},
+    )
+
+    resp = client.get(f"/companies/{company_id}/metrics/funnel")
+
+    assert resp.status_code == 200
+    stages = {s["stage"]: s for s in resp.json()["stages"]}
+    assert sum(s["deal_count"] for s in stages.values()) == 0
