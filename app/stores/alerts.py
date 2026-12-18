@@ -58,6 +58,12 @@ class Alert(BaseModel):
     message: str
     severity: str = "info"
     status: AlertStatus = "open"
+    # SD-60: which alert_rules.AlertRule raised this alert, if any -- lets
+    # a vote on this alert also tally against that rule (see
+    # app/routers/alerts.py's vote_on_alert and app/stores/alert_rules.py).
+    # None for alerts raised outside any tracked rule (e.g. ad hoc/manual
+    # alerts, or every alert published before this field existed).
+    rule_id: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -121,17 +127,30 @@ def unsubscribe(company_id: str, queue: "asyncio.Queue") -> None:
             _subscribers.pop(company_id, None)
 
 
-def publish_alert(company_id: str, message: str, severity: str = "info") -> Alert:
+def publish_alert(
+    company_id: str, message: str, severity: str = "info", rule_id: str | None = None
+) -> Alert:
     """Record a new alert for this company and push it to every listener
     currently subscribed to this company's stream — the push-not-poll
     step that satisfies the AC ("a new alert appears ... without
     refreshing"). Never overwrites a prior alert; only appends.
 
+    `rule_id` (SD-60) records which alert_rules.AlertRule raised this
+    alert, if any, so a later vote on it can also tally against that
+    rule. Optional and defaults to None so every existing caller keeps
+    working unchanged.
+
     Scoped strictly by company_id: this can only ever enqueue onto queues
     filed under this exact company_id (row-level security) — a listener
     on a different company's stream never sees this alert.
     """
-    alert = Alert(id=str(uuid.uuid4()), company_id=company_id, message=message, severity=severity)
+    alert = Alert(
+        id=str(uuid.uuid4()),
+        company_id=company_id,
+        message=message,
+        severity=severity,
+        rule_id=rule_id,
+    )
     alerts_store.setdefault(company_id, []).append(alert)
 
     event = {
