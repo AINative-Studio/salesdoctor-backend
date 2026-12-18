@@ -2,12 +2,15 @@
 SD-07: GET /companies/{id}/connections, a connected/not_connected status
 per tool.
 SD-08: Paste (and remove) an API key or access token for a tool.
+SD-10: POST /companies/{id}/connections/{tool}/test, a one-shot check of
+whether a saved key works and whether it has write access.
 SD-12: GET /companies/{id}/sync-runs, a log of every sync run.
 
 Endpoints:
 - GET    /companies/{id}/connections               (SD-07)
 - PUT    /companies/{id}/connections/{tool}        (SD-08)
 - DELETE /companies/{id}/connections/{tool}        (SD-08)
+- POST   /companies/{id}/connections/{tool}/test   (SD-10)
 - POST   /companies/{id}/connections/{tool}/sync   (SD-11)
 - GET    /companies/{id}/connections/{tool}/status (SD-11)
 - GET    /companies/{id}/sync-runs                 (SD-12)
@@ -25,6 +28,20 @@ available before the credential vault (SD-08) lands. A tool with no
 credentials configured simply fails test_connection() and is reported
 "not_connected" (AC: "A tool with no key shows as not connected, never as
 empty data") rather than being omitted from the list.
+
+SD-10's test endpoint reports "works"/"fails" from that same
+test_connection() signal, plus a separate write_access field from the
+connector's write_access_signal() (BaseConnector, SD-11). That signal is
+only as real as what each connector can actually tell: today exactly one
+registered connector (Stripe) has a structural read/write signal — its
+Restricted-key (rk_...) requirement — so it reports "read_only" or
+"write"; every other connector has no such signal yet and reports
+"unknown" rather than a fabricated guess (see docs/gap-analysis.md and
+the SD-10 issue's sizing note: generic write-access detection does not
+generalize as one shared mechanism across tool types, so real detection
+is built only where a real signal exists, and "unknown" is reported
+honestly everywhere else). `warning` is True only when write_access is
+the known value "write" — never for "unknown".
 """
 from typing import List
 
@@ -55,6 +72,24 @@ class SaveConnectionKeyRequest(BaseModel):
     """Request body for PUT /companies/{id}/connections/{tool}."""
 
     api_key: str = Field(..., min_length=1, max_length=8192)
+
+
+class ConnectionTestResult(BaseModel):
+    """Response for POST /companies/{id}/connections/{tool}/test.
+
+    AC: "A test reports works, fails or has write access." / "A key with
+    write access is flagged as a warning." `write_access` is one of
+    "read_only", "write" or "unknown" — "unknown" is the honest report for
+    any connector with no real write-access signal (see module docstring
+    and BaseConnector.write_access_signal()), never a fabricated guess.
+    `warning` is only ever True when `write_access` is the known value
+    "write".
+    """
+
+    tool: str
+    works: bool
+    write_access: str  # "read_only" | "write" | "unknown"
+    warning: bool
 
 
 class ConnectionKeyResponse(BaseModel):
@@ -161,6 +196,42 @@ async def delete_connection_key(
         raise HTTPException(status.HTTP_404_NOT_FOUND, f"No saved connection for tool: {tool}")
 
     return ConnectionKeyResponse(tool=tool, connected=False, masked_key=existing["masked_value"])
+
+
+@router.post(
+    "/companies/{company_id}/connections/{tool}/test",
+    response_model=ConnectionTestResult,
+)
+async def test_connection(
+    company_id: str,
+    tool: str,
+    user: dict = Depends(require_ainative_user),
+) -> ConnectionTestResult:
+    """SD-10: one-shot check of a saved connection -- works/fails, plus
+    whether the configured credential has write access, if that can be
+    told at all.
+
+    Read-only by design (DoD: "Read-only connectors"): only
+    test_connection() and write_access_signal() are called here -- never
+    sync()/fetch_rows(), so testing a connection never pulls or writes
+    rows. Scoped strictly by company_id (row-level isolation), same as
+    sync_connection below -- the company's own saved credential is the
+    only one ever read for this check.
+    """
+    _require_company(company_id)
+    connector_cls = _require_connector(tool)
+
+    connector = _instantiate_connector(connector_cls, company_id, tool)
+    works = await connector.test_connection()
+    write_access = connector.write_access_signal()
+    warning = write_access == "write"
+
+    return ConnectionTestResult(
+        tool=tool,
+        works=works,
+        write_access=write_access,
+        warning=warning,
+    )
 
 
 @router.post("/companies/{company_id}/connections/{tool}/sync", response_model=SyncRun)

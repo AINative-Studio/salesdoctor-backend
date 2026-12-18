@@ -74,6 +74,23 @@ class BaseConnector(ABC):
         write/create/update/delete anything in the external tool.
         """
 
+    def write_access_signal(self) -> str:
+        """Whether the configured credential itself has write access to
+        the external tool, if that can be determined at all.
+
+        Returns one of "read_only", "write" or "unknown". The default is
+        "unknown" — most tools (HubSpot, Salesforce, Attio, ...) expose no
+        structural way to tell a read-only token from a read/write one
+        without an extra scope-introspection call per tool, which does not
+        generalize as one shared mechanism (SD-10's sizing note; true
+        per-tool write-access detection is SD-11 follow-up work). A
+        connector overrides this only when it has a real signal today —
+        e.g. StripeConnector's Restricted-key (`rk_...`) requirement.
+        Never guess here: "unknown" is the honest answer when no real
+        signal exists, not a fabricated "read_only".
+        """
+        return "unknown"
+
     async def sync(self) -> SyncRun:
         """Run one sync attempt, recording start, end, rows read and any
         error encountered partway through. Never raises — a failure is

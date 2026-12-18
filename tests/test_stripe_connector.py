@@ -354,3 +354,20 @@ def test_sync_endpoint_with_a_non_readonly_key_reports_an_error_not_a_crash():
 def test_sync_unknown_company_still_returns_404():
     resp = client.post(f"/companies/{uuid.uuid4()}/connections/stripe/sync")
     assert resp.status_code == 404
+
+
+def test_write_access_signal_read_only_for_a_restricted_key():
+    """SD-10: Stripe's Restricted-key prefix is the real write-access
+    signal this connector reports through write_access_signal()."""
+    connector = StripeConnector(api_key="rk_test_readonly_123456", company_id="company-x")
+    assert connector.write_access_signal() == "read_only"
+
+
+def test_write_access_signal_write_for_a_secret_key():
+    connector = StripeConnector(api_key="sk_live_not_read_only_000000", company_id="company-x")
+    assert connector.write_access_signal() == "write"
+
+
+def test_write_access_signal_unknown_with_no_key_configured():
+    connector = StripeConnector(api_key=None, company_id="company-x")
+    assert connector.write_access_signal() == "unknown"

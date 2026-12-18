@@ -104,6 +104,18 @@ class StripeConnector(BaseConnector):
         except httpx.HTTPError:
             return False
 
+    def write_access_signal(self) -> str:
+        """SD-10: Stripe is the one connector with a real write-access
+        signal today -- its key prefix. A Restricted key (`rk_...`) is
+        read-only by construction once scoped to read-only resources; any
+        other configured key (notably a Secret key, `sk_...`, which can
+        write) is reported as having write access. No key configured is
+        reported "unknown" -- there is nothing to classify.
+        """
+        if not self._api_key:
+            return "unknown"
+        return "read_only" if self._api_key.startswith(_READ_ONLY_KEY_PREFIX) else "write"
+
     async def _list_all(self, client: httpx.AsyncClient, api_key: str, path: str) -> list[dict]:
         """GET every page of a Stripe list endpoint. Read-only: GET only,
         never any write verb."""
