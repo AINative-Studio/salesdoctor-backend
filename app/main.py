@@ -16,6 +16,7 @@ import app.connectors.stripe_connector  # noqa: F401 - SD-15: registers the "str
 import app.connectors.zendesk  # noqa: F401 - SD-65: registers the "zendesk" connector
 import app.connectors.zero_invoice  # noqa: F401 - SD-96: registers the "zero_invoice" connector
 from app.routers.alerts import router as alerts_router
+from app.routers.build_log import router as build_log_router
 from app.routers.cleaning_rules import router as cleaning_rules_router
 from app.routers.companies import router as companies_router
 from app.routers.connections import router as connections_router
@@ -34,6 +35,7 @@ from app.routers.weekly_report_imports import router as weekly_report_imports_ro
 app = FastAPI(title="Sales Doctor")
 app.include_router(alerts_router)
 app.include_router(companies_router)
+app.include_router(build_log_router)
 app.include_router(cleaning_rules_router)
 app.include_router(connections_router)
 app.include_router(enterprise_outliers_router)
