@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 from fastapi import FastAPI
 
+from app.routers.cleaning_rules import router as cleaning_rules_router
 from app.routers.companies import router as companies_router
 from app.routers.connections import router as connections_router
 from app.routers.members import router as members_router
@@ -9,6 +10,7 @@ from app.routers.weekly_report_imports import router as weekly_report_imports_ro
 
 app = FastAPI(title="Sales Doctor")
 app.include_router(companies_router)
+app.include_router(cleaning_rules_router)
 app.include_router(connections_router)
 app.include_router(members_router)
 app.include_router(weekly_report_imports_router)
