@@ -48,13 +48,24 @@ else gets 403. See tests/test_kpi_trend_investor_access.py. The other
 "numbers" endpoints (metrics/funnel, metrics/enterprise-outliers) are
 not touched here — that is explicit follow-up, not silently absorbed
 into this story.
+
+SD-80b addendum: a live invited investor's read of one specific `kpi`
+(the data-area key SD-80b's owner-facing PATCH toggles, per
+app/routers/investors.py) is now also checked against that investor's
+current `visible_sections` — `app.stores.investors.is_section_visible`,
+re-checked on every call, never cached from invite or toggle time. A
+company member (owner included) is explicitly exempt from this check:
+section toggles narrow what an *investor* sees, never a member's own
+full access (tests/test_investor_section_visibility.py). An investor
+with no restriction set yet (`visible_sections is None`, SD-80a/81's
+unchanged default) keeps reading every KPI, same as before this story.
 """
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from app.auth.ainative_auth import require_ainative_user
 from app.stores.companies import companies_store
-from app.stores.investors import can_read_company
+from app.stores.investors import can_read_company, is_active_investor, is_section_visible
 from app.stores.kpi_history import KpiReading, readings_for_kpi
 from app.stores.members import members_store
 
@@ -97,6 +108,26 @@ def _require_member_or_active_investor(company_id: str, user: dict) -> None:
         )
 
 
+def _require_section_visible_to_investor(company_id: str, kpi: str, user: dict) -> None:
+    """SD-80b: narrows an already-granted investor read to only the
+    data-area keys their owner currently has toggled on. A company
+    member is exempt — this never restricts a member's own full access,
+    only an outside investor's. Only reachable after
+    `_require_member_or_active_investor` has already confirmed the
+    caller is a live investor or a member, so "not a member" here always
+    means "is the live investor" and is safe to check."""
+    roster = members_store.get(company_id, {})
+    if any(m["email"] == user["email"] for m in roster.values()):
+        return
+    if not is_active_investor(company_id, user["email"]):
+        return
+    if not is_section_visible(company_id, user["email"], kpi):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "This data area is not currently shared with you",
+        )
+
+
 def _calculate_delta(current: float, previous: float) -> Comparison:
     """Port of smb-dash's `calculateDelta` (src/lib/kpi/comparison.ts):
     absolute difference plus a percent change that is None, never a
@@ -130,6 +161,7 @@ async def get_kpi_trend(
     """
     _require_company(company_id)
     _require_member_or_active_investor(company_id, user)
+    _require_section_visible_to_investor(company_id, kpi, user)
 
     readings = readings_for_kpi(company_id, kpi)
     comparison = None

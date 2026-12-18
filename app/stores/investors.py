@@ -22,10 +22,23 @@ them. Narrowed from the original SD-82 (3pts) per docs/gap-analysis.md's
 "Proposed splits" section (same precedent as SD-80/80a) — this is the
 data-layer policy only. The endpoint that calls it (`GET /portfolio`,
 SD-82b) is a separate, dependent story and is not built here.
+
+SD-80b adds `visible_sections` to each investor row: the set of data-area
+keys (KPI names today — see app/routers/kpi_trend.py) this investor's
+owner has chosen to share, plus `set_visible_sections`/`is_section_visible`
+to write and read-time-check it. `visible_sections=None` (the default for
+every investor invited before this story, and for one invited with no
+explicit toggle call afterward) means "no restriction yet" — unchanged
+SD-80a/81 behavior, matching this story's own AC that toggling is the
+owner's choice, not a new default-deny that would silently break an
+already-invited investor's existing access. Once set to a concrete list,
+`is_section_visible` is consulted on every read (never cached from the
+PATCH call) — the same live-check discipline `is_active_investor` already
+gives revocation.
 """
 from app.stores.companies import companies_store
 
-# company_id -> {investor_id: {id, email, invited_by_user_id}}
+# company_id -> {investor_id: {id, email, invited_by_user_id, visible_sections}}
 investors_store: dict[str, dict[str, dict]] = {}
 
 
@@ -51,6 +64,49 @@ def can_read_company(company_id: str, email: str, members_roster: dict) -> bool:
     if any(m["email"] == email for m in members_roster.values()):
         return True
     return is_active_investor(company_id, email)
+
+
+def set_visible_sections(
+    company_id: str, investor_id: str, sections: list[str] | None
+) -> dict | None:
+    """SD-80b: the owner's current choice of which data-area keys this one
+    investor may read, for this one company. `sections=None` clears the
+    restriction back to "no restriction yet" (full SD-80a/81 access);
+    an empty list `[]` is a valid, deliberate "share nothing yet".
+
+    Returns the updated investor row, or None if no such investor exists
+    in this company's roster (row-level isolation: an investor_id that
+    belongs to a different company is indistinguishable from unknown).
+    """
+    roster = investors_store.get(company_id, {})
+    investor = roster.get(investor_id)
+    if investor is None:
+        return None
+    investor["visible_sections"] = list(sections) if sections is not None else None
+    return investor
+
+
+def is_section_visible(company_id: str, email: str, section: str) -> bool:
+    """SD-80b: true if `email`'s current (live, re-checked every call)
+    investor row for this company either has no restriction set yet
+    (`visible_sections is None`, the SD-80a/81 default) or explicitly
+    includes `section`.
+
+    This only narrows an already-granted read — it never grants one on
+    its own. A caller who is not a live invited investor for this company
+    at all (revoked, or never invited) is out of scope for this function;
+    `can_read_company`/`is_active_investor` are what gate that, and are
+    expected to have already been checked by the caller.
+    """
+    roster = investors_store.get(company_id, {})
+    for inv in roster.values():
+        if inv["email"] != email:
+            continue
+        visible = inv.get("visible_sections")
+        if visible is None:
+            return True
+        return section in visible
+    return False
 
 
 def companies_invited_into(email: str) -> list[dict]:
