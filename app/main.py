@@ -31,6 +31,7 @@ from app.routers.first_read import router as first_read_router
 from app.routers.help_offers import router as help_offers_router
 from app.routers.investors import router as investors_router
 from app.routers.kpi_trend import router as kpi_trend_router
+from app.routers.ledger_kpis import router as ledger_kpis_router
 from app.routers.mcp import router as mcp_router
 from app.routers.members import router as members_router
 from app.routers.metrics_funnel import router as metrics_funnel_router
@@ -59,6 +60,7 @@ app.include_router(first_read_router)
 app.include_router(help_offers_router)
 app.include_router(investors_router)
 app.include_router(kpi_trend_router)
+app.include_router(ledger_kpis_router)
 app.include_router(mcp_router)
 app.include_router(members_router)
 app.include_router(metrics_funnel_router)
