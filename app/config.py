@@ -10,5 +10,11 @@ class Settings(BaseSettings):
     ainative_api_key: str = ""
     database_url: str = ""
 
+    # SD-08: key for encrypting connector credentials at rest (AES-256-GCM,
+    # reused from core's credential vault service). A fixed test default is
+    # used only when unset, so tests never require local env setup; real
+    # deployments MUST set a real secret via ENCRYPTION_SECRET.
+    encryption_secret: str = "salesdoctor-test-encryption-secret-do-not-use-in-prod"
+
 
 settings = Settings()
