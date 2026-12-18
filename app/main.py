@@ -6,6 +6,7 @@ from fastapi import FastAPI
 # each tool into app.connectors.registry.CONNECTOR_REGISTRY so the shared
 # connections/sync endpoints can dispatch to it.
 import app.connectors.attio  # noqa: F401 - SD-94: registers the "attio" connector
+import app.connectors.clickup  # noqa: F401 - SD-64: registers the "clickup" connector
 import app.connectors.hubspot  # noqa: F401
 import app.connectors.intercom  # noqa: F401 - SD-92: registers the "intercom" connector
 import app.connectors.linear  # noqa: F401 - SD-91: registers the "linear" connector
