@@ -26,6 +26,8 @@ DoD:
   be read or mutated through another company's id (see
   test_setup_progress_is_scoped_to_its_own_company_row_level_security).
 """
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
@@ -72,5 +74,9 @@ async def mark_setup_step_complete(
     scoped strictly to this company_id (row-level security) — a step
     marked here can never show up under a different company's progress."""
     _require_company(company_id)
-    completed = mark_step_complete(company_id, body.step.value)
+    completed = mark_step_complete(
+        company_id,
+        body.step.value,
+        completed_at=datetime.now(timezone.utc).isoformat(),
+    )
     return SetupProgress(completed_steps=completed)
