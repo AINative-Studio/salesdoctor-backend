@@ -10,6 +10,7 @@ import app.connectors.stripe_connector  # noqa: F401 - SD-15: registers the "str
 from app.routers.cleaning_rules import router as cleaning_rules_router
 from app.routers.companies import router as companies_router
 from app.routers.connections import router as connections_router
+from app.routers.enterprise_outliers import router as enterprise_outliers_router
 from app.routers.kpi_trend import router as kpi_trend_router
 from app.routers.members import router as members_router
 from app.routers.metrics_funnel import router as metrics_funnel_router
@@ -20,6 +21,7 @@ app = FastAPI(title="Sales Doctor")
 app.include_router(companies_router)
 app.include_router(cleaning_rules_router)
 app.include_router(connections_router)
+app.include_router(enterprise_outliers_router)
 app.include_router(kpi_trend_router)
 app.include_router(members_router)
 app.include_router(metrics_funnel_router)
