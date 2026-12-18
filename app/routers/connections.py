@@ -1,19 +1,23 @@
 """SD-11: One shared connector contract, exposed per-company.
 SD-07: GET /companies/{id}/connections, a connected/not_connected status
 per tool.
+SD-08: Paste (and remove) an API key or access token for a tool.
 SD-12: GET /companies/{id}/sync-runs, a log of every sync run.
 
 Endpoints:
-- GET  /companies/{id}/connections               (SD-07)
-- POST /companies/{id}/connections/{tool}/sync    (SD-11)
-- GET  /companies/{id}/connections/{tool}/status  (SD-11)
-- GET  /companies/{id}/sync-runs                  (SD-12)
+- GET    /companies/{id}/connections               (SD-07)
+- PUT    /companies/{id}/connections/{tool}        (SD-08)
+- DELETE /companies/{id}/connections/{tool}        (SD-08)
+- POST   /companies/{id}/connections/{tool}/sync   (SD-11)
+- GET    /companies/{id}/connections/{tool}/status (SD-11)
+- GET    /companies/{id}/sync-runs                 (SD-12)
 
 Every tool is reached through the same routes, dispatching to whichever
-connector is registered under `{tool}` (app/connectors/registry.py) —
-adding a new tool never means adding a new route. The sync-runs log reads
-the same SD-11 store across every tool for one company, so admins can see
-what ran and what failed without picking a tool first.
+connector is registered under `{tool}` (app/connectors/registry.py) or,
+for SD-08's key storage, scoped by (company_id, tool) in the credential
+store — adding a new tool never means adding a new route. The sync-runs
+log reads the same SD-11 store across every tool for one company, so
+admins can see what ran and what failed without picking a tool first.
 
 SD-07's list endpoint reports "connected" / "not_connected" per tool using
 the connector contract's own test_connection() — the only real signal
@@ -25,12 +29,14 @@ empty data") rather than being omitted from the list.
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth.ainative_auth import require_ainative_user
 from app.connectors.base import ConnectorStatus, SyncRun
 from app.connectors.registry import CONNECTOR_REGISTRY
+from app.credential_vault import encrypt_value, mask_value
 from app.stores.companies import companies_store
+from app.stores.connection_credentials import connection_credentials_store
 from app.stores.sync_runs import all_runs, latest_run, record_run
 
 router = APIRouter()
@@ -43,6 +49,24 @@ class ConnectionSummary(BaseModel):
 
 class ConnectionList(BaseModel):
     connections: list[ConnectionSummary]
+
+
+class SaveConnectionKeyRequest(BaseModel):
+    """Request body for PUT /companies/{id}/connections/{tool}."""
+
+    api_key: str = Field(..., min_length=1, max_length=8192)
+
+
+class ConnectionKeyResponse(BaseModel):
+    """Response for PUT /companies/{id}/connections/{tool}.
+
+    Deliberately carries only a masked value (AC: "never shown again
+    after saving") — never the raw key, encrypted or otherwise.
+    """
+
+    tool: str
+    connected: bool
+    masked_key: str
 
 
 def _require_company(company_id: str) -> None:
@@ -75,6 +99,49 @@ async def list_connections(
             )
         )
     return ConnectionList(connections=summaries)
+
+
+@router.put("/companies/{company_id}/connections/{tool}", response_model=ConnectionKeyResponse)
+async def save_connection_key(
+    company_id: str,
+    tool: str,
+    body: SaveConnectionKeyRequest,
+    user: dict = Depends(require_ainative_user),
+) -> ConnectionKeyResponse:
+    """Paste (or replace) an API key/access token for a tool.
+
+    AC: saved through the credential vault, encrypted; never logged; never
+    shown again after saving. Scoped strictly by company_id (row-level
+    isolation), same as sync_connection below.
+    """
+    _require_company(company_id)
+
+    encrypted_value = encrypt_value(body.api_key)
+    masked_value = mask_value(body.api_key)
+    connection_credentials_store[(company_id, tool)] = {
+        "tool": tool,
+        "encrypted_value": encrypted_value,
+        "masked_value": masked_value,
+    }
+
+    return ConnectionKeyResponse(tool=tool, connected=True, masked_key=masked_value)
+
+
+@router.delete("/companies/{company_id}/connections/{tool}", response_model=ConnectionKeyResponse)
+async def delete_connection_key(
+    company_id: str,
+    tool: str,
+    user: dict = Depends(require_ainative_user),
+) -> ConnectionKeyResponse:
+    """Remove a previously saved key for a tool. AC: "A key can be removed
+    or replaced" — this covers removal; PUT above covers replace."""
+    _require_company(company_id)
+
+    existing = connection_credentials_store.pop((company_id, tool), None)
+    if existing is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"No saved connection for tool: {tool}")
+
+    return ConnectionKeyResponse(tool=tool, connected=False, masked_key=existing["masked_value"])
 
 
 @router.post("/companies/{company_id}/connections/{tool}/sync", response_model=SyncRun)
