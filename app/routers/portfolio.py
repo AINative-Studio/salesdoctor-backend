@@ -1,4 +1,36 @@
-"""SD-83: As an investor, I want anonymous trends across companies, so
+"""SD-82b: As an investor, I want a portfolio view of the companies that
+invited me, so that I see them together.
+
+Endpoint: GET /portfolio
+
+"Code to reuse" on issue #89 originally said "Build new. None found" for
+the combined 3pt story; narrowed per docs/gap-analysis.md's "Proposed
+splits" -> SD-82b (1pt, depends on SD-82a). SD-82a (RLS policy and data
+model, PR #138) already landed `companies_invited_into(email)`
+(app/stores/investors.py) -- re-verified still present and unchanged on
+`main` before starting this story. This endpoint is a thin read layer
+over that already-proven policy; it adds no new cross-company RLS logic
+of its own, same shape as SD-83's `GET /portfolio/trends` below, which
+also calls `companies_invited_into` directly.
+
+"Status" (AC: "with each one's current status") is not defined anywhere
+on the issue or the gap analysis beyond that phrase. Rather than
+fabricate a new stored concept, this derives it from the one status
+vocabulary the repo already has: SD-62/63's guided-setup steps
+(app/stores/setup_progress.py). A company that has finished every step
+is "live"; otherwise it is "setting_up". Deterministic, derived from
+already-stored facts -- no AI call, no invented field (code-quality.md).
+
+Row-level security: proven at the endpoint layer in
+tests/test_portfolio_list.py (an investor sees only companies that
+invited them; two investors never see each other's portfolios even with
+a shared company; revocation drops a company from the very next request;
+company membership alone grants no portfolio view) -- the same
+inversion SD-82a already proved at the store layer, SD-83's trends
+endpoint already proved at its own endpoint layer, and this endpoint
+re-proves for its own response shape.
+
+SD-83: As an investor, I want anonymous trends across companies, so
 that I see patterns without names.
 
 Endpoint: GET /portfolio/trends
@@ -48,10 +80,54 @@ from pydantic import BaseModel
 from app.auth.ainative_auth import require_ainative_user
 from app.stores.investors import companies_invited_into
 from app.stores.kpi_history import KpiReading, readings_for_kpi
+from app.stores.setup_progress import STEP_ORDER, get_completed_steps
 
 router = APIRouter()
 
 _PORTFOLIO_KPI = "mrr"
+
+
+class PortfolioCompany(BaseModel):
+    """One company in an investor's portfolio (SD-82b AC: "with each
+    one's current status"). Deliberately a small, read-only projection --
+    no section-level data (that scoping is SD-80b's job, not this
+    endpoint's)."""
+
+    id: str
+    name: str
+    status: str
+
+
+class PortfolioResponse(BaseModel):
+    companies: list[PortfolioCompany]
+
+
+def _setup_status(company_id: str) -> str:
+    """"live" once every guided-setup step (SD-62/63) is finished,
+    "setting_up" otherwise. Derived fresh on every call, same live-check
+    guarantee the rest of this inverted-RLS family already gives
+    (is_active_investor / can_read_company / companies_invited_into)."""
+    completed = set(get_completed_steps(company_id))
+    return "live" if completed == set(STEP_ORDER) else "setting_up"
+
+
+@router.get("/portfolio", response_model=PortfolioResponse)
+async def get_portfolio(
+    user: dict = Depends(require_ainative_user),
+) -> PortfolioResponse:
+    """Every company that has a live (non-revoked) invitation for the
+    calling investor's email, and nothing else (SD-82a's RLS policy,
+    reused as-is). An investor with zero invitations gets a valid empty
+    list, not an error (AC)."""
+    companies = [
+        PortfolioCompany(
+            id=company["id"],
+            name=company["name"],
+            status=_setup_status(company["id"]),
+        )
+        for company in companies_invited_into(user["email"])
+    ]
+    return PortfolioResponse(companies=companies)
 
 
 class Comparison(BaseModel):
