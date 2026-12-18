@@ -26,6 +26,11 @@ DoD:
 from fastapi.testclient import TestClient
 
 from app.auth.ainative_auth import require_ainative_user
+from app.diagnostics.first_read import (
+    _normalize_stage,
+    _parse_amount,
+    compute_silent_revenue,
+)
 from app.main import app
 from app.stores.cleaning_rules import cleaning_rules_store
 from app.stores.companies import companies_store
@@ -83,6 +88,49 @@ def _seed_deal(company_id: str, external_id: str, amount, stage: str) -> None:
         external_id,
         {"id": external_id, "amount": amount, "stage": stage},
     )
+
+
+class TestParseAmount:
+    """Covers app.diagnostics.first_read._parse_amount's missing- and
+    unparseable-amount branches: per this module's own docstring, a
+    deal whose amount can't be read is excluded from silent revenue
+    entirely, never guessed in as a zero -- so these branches must
+    return None rather than raise or coerce."""
+
+    def test_a_missing_amount_returns_none(self):
+        assert _parse_amount(None) is None
+
+    def test_a_non_numeric_amount_returns_none(self):
+        assert _parse_amount("not-a-number") is None
+
+
+class TestNormalizeStage:
+    """Covers app.diagnostics.first_read._normalize_stage's missing-
+    stage branch -- a deal with no stage at all must be labeled
+    'unknown' (same fallback rule as app.cleaning.rules and
+    app.metrics.funnel) rather than left as None or dropped."""
+
+    def test_a_missing_stage_normalizes_to_unknown(self):
+        assert _normalize_stage(None, {}) == "unknown"
+
+
+class TestComputeSilentRevenueSkipsUnreadableDeals:
+    def test_a_deal_with_an_unparseable_amount_is_excluded_from_the_total(self):
+        """The real correctness risk this guards: without this branch, a
+        deal with a malformed amount (e.g. a sync hiccup that leaves
+        `amount` as an empty string) could either crash the sum or be
+        silently coerced to 0 -- the module's own contract is that it is
+        excluded entirely, so a healthy deal's total must come through
+        unaffected rather than polluted or zeroed out."""
+        deals = [
+            {"amount": "50000", "stage": "qualifiedtobuy"},
+            {"amount": "not-a-number", "stage": "qualifiedtobuy"},
+            {"amount": None, "stage": "qualifiedtobuy"},
+        ]
+
+        finding = compute_silent_revenue(deals, {})
+
+        assert finding.value == 50000.0
 
 
 def test_first_read_404s_for_unknown_company():

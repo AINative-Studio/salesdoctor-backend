@@ -35,6 +35,8 @@ from datetime import date, datetime, timezone
 
 from app.metrics.retention import (
     RetentionMetrics,
+    _monthly_recurring_revenue,
+    _parse_datetime,
     calculate_cac,
     calculate_retention,
 )
@@ -216,6 +218,79 @@ class TestCalculateRetention:
         assert result.label == "Gross and Net Revenue Retention"
 
 
+class TestParseDatetime:
+    """Covers app.metrics.retention._parse_datetime's edge branches: an
+    unparseable timestamp must return None rather than raise, and a
+    naive (no-tzinfo) timestamp must come back tz-aware so it can be
+    safely compared against the tz-aware period boundaries elsewhere in
+    this module."""
+
+    def test_an_unparseable_timestamp_string_returns_none_not_a_crash(self):
+        assert _parse_datetime("not-a-real-timestamp") is None
+
+    def test_a_non_string_non_date_value_returns_none(self):
+        """TypeError branch: an int (or other non-str/bytes/date value)
+        passed to datetime.fromisoformat raises TypeError, not
+        ValueError -- both must be swallowed the same way."""
+        assert _parse_datetime(12345) is None
+
+    def test_a_naive_iso_timestamp_is_assumed_utc(self):
+        """A timestamp with no offset/tzinfo must still come back
+        tz-aware (UTC) so comparisons against the tz-aware period
+        boundaries never raise 'can't compare offset-naive and
+        offset-aware datetimes'."""
+        parsed = _parse_datetime("2026-02-10T00:00:00")
+
+        assert parsed is not None
+        assert parsed.tzinfo is not None
+        assert parsed.utcoffset().total_seconds() == 0
+
+
+class TestMonthlyRecurringRevenue:
+    """Covers app.metrics.retention._monthly_recurring_revenue's missing-
+    or-unparseable-amount and unrecognized-interval branches -- each
+    must return None (never a guessed zero), per the module's own
+    documented 'never silently as zero' rule."""
+
+    def test_a_missing_amount_returns_none(self):
+        assert _monthly_recurring_revenue({"interval": "month"}) is None
+
+    def test_a_non_numeric_amount_returns_none(self):
+        assert _monthly_recurring_revenue({"amount": "not-a-number", "interval": "month"}) is None
+
+    def test_an_unrecognized_billing_interval_returns_none(self):
+        """Stripe can report intervals other than month/year (e.g.
+        'week', 'day'); this module only knows how to normalize the two
+        it documents -- anything else must not be guessed at."""
+        assert _monthly_recurring_revenue({"amount": 1000, "interval": "week"}) is None
+
+    def test_a_missing_interval_returns_none(self):
+        assert _monthly_recurring_revenue({"amount": 1000}) is None
+
+
+class TestCalculateRetentionSkipsUnreadableRows:
+    def test_a_subscription_with_an_unparseable_amount_is_excluded_from_starting_mrr(self):
+        """A malformed amount must be excluded from starting MRR
+        entirely, not treated as a zero-MRR subscription (which would
+        still be 'real' and shouldn't silently vanish the way an
+        actually-unreadable row must)."""
+        subs = [
+            _subscription("sub_1", 10_000, created=date(2026, 1, 1)),
+            {
+                "record_type": "subscription",
+                "external_id": "sub_bad",
+                "amount": "garbage",
+                "interval": "month",
+                "created": _dt(date(2026, 1, 1)).isoformat(),
+                "canceled_at": None,
+            },
+        ]
+
+        result = calculate_retention(subs, PERIOD_START, PERIOD_END)
+
+        assert result.starting_mrr == 100.0
+
+
 class TestCalculateCac:
     def test_cac_is_reported_as_missing_with_no_sm_spend_source(self):
         """No S&M spend figure is synced anywhere in this repo (checked
@@ -245,3 +320,36 @@ class TestCalculateCac:
         assert result.value is None
         assert result.new_customers == 2
         assert result.missing_reason is not None
+
+    def test_cac_ignores_non_subscription_rows_when_counting_new_customers(self):
+        """A revenue (charge) row has no 'created a new customer' shape
+        and must never be counted, same exclusion rule calculate_retention
+        applies to its own subscription loop."""
+        rows = [
+            _subscription("sub_1", 10_000, created=date(2026, 2, 5)),
+            {"record_type": "revenue", "external_id": "ch_1", "amount": 5000, "currency": "usd"},
+        ]
+
+        result = calculate_cac(rows, PERIOD_START, PERIOD_END)
+
+        assert result.new_customers == 1
+
+    def test_cac_excludes_a_subscription_with_an_unparseable_created_timestamp(self):
+        """A subscription row whose `created` can't be parsed must be
+        excluded from the new-customer count rather than crashing or
+        being guessed as either in or out of the period."""
+        subs = [
+            _subscription("sub_1", 10_000, created=date(2026, 2, 5)),
+            {
+                "record_type": "subscription",
+                "external_id": "sub_bad",
+                "amount": 10_000,
+                "interval": "month",
+                "created": "not-a-real-timestamp",
+                "canceled_at": None,
+            },
+        ]
+
+        result = calculate_cac(subs, PERIOD_START, PERIOD_END)
+
+        assert result.new_customers == 1
