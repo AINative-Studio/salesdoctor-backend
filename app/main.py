@@ -18,6 +18,7 @@ import app.connectors.zendesk  # noqa: F401 - SD-65: registers the "zendesk" con
 import app.connectors.zero_invoice  # noqa: F401 - SD-96: registers the "zero_invoice" connector
 import app.connectors.zeropipeline  # noqa: F401 - SD-85: registers the "zeropipeline" connector
 from app.routers.agreed_changes import router as agreed_changes_router
+from app.routers.alert_drafts import router as alert_drafts_router
 from app.routers.alerts import router as alerts_router
 from app.routers.build_log import router as build_log_router
 from app.routers.cleaning_rules import router as cleaning_rules_router
@@ -44,6 +45,7 @@ from app.routers.weekly_report_imports import router as weekly_report_imports_ro
 app = FastAPI(title="Sales Doctor")
 app.include_router(agreed_changes_router)
 app.include_router(alerts_router)
+app.include_router(alert_drafts_router)
 app.include_router(companies_router)
 app.include_router(build_log_router)
 app.include_router(cleaning_rules_router)
