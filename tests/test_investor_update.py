@@ -191,6 +191,52 @@ def test_post_investor_update_flags_stale_source_but_still_drafts():
     assert body["drafted"] is True
 
 
+def test_post_investor_update_returns_502_when_drafting_service_is_unavailable(monkeypatch):
+    """The router's ChatCompletionsError -> 502 branch: a failed/unreach-
+    able chat-completions call must surface as a retryable 502, not a
+    500 or a silently-empty draft -- same translation report_edits.py
+    performs for the identical underlying failure."""
+    company_id = _create_company()
+    record_reading(company_id, "mrr", date(2026, 12, 1), 12_000.0)
+    report = _create_report(company_id, {"mrr": "Monthly Recurring Revenue"})
+
+    async def _failing_complete(prompt: str) -> str:
+        raise chat_completions_module.ChatCompletionsError("connection reset")
+
+    monkeypatch.setattr(chat_completions_module, "complete", _failing_complete)
+
+    resp = client.post(
+        f"/companies/{company_id}/reports/{report['id']}/investor-update"
+    )
+
+    assert resp.status_code == 502
+    assert "unavailable" in resp.json()["detail"].lower()
+
+
+def test_post_investor_update_returns_422_when_model_reply_tampers_with_a_locked_number(
+    monkeypatch,
+):
+    """The router's ValueError -> 422 branch: a model reply that drops a
+    figure's locked placeholder and free-types its own number must be
+    rejected with the same structural 422 app/routers/report_edits.py
+    already uses for this failure, not served or silently dropped."""
+    company_id = _create_company()
+    record_reading(company_id, "mrr", date(2026, 12, 1), 12_000.0)
+    report = _create_report(company_id, {"mrr": "Monthly Recurring Revenue"})
+
+    async def _tampering_complete(prompt: str) -> str:
+        return "Revenue grew to $99,999 this month, a huge leap."
+
+    monkeypatch.setattr(chat_completions_module, "complete", _tampering_complete)
+
+    resp = client.post(
+        f"/companies/{company_id}/reports/{report['id']}/investor-update"
+    )
+
+    assert resp.status_code == 422
+    assert "99999" not in resp.text.replace(",", "")
+
+
 def test_post_investor_update_is_isolated_per_company_row_level_security():
     company_a = _create_company("Company A")
     company_b = _create_company("Company B")
