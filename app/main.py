@@ -27,6 +27,7 @@ from app.routers.churn_risk import router as churn_risk_router
 from app.routers.cleaning_rules import router as cleaning_rules_router
 from app.routers.coach_chat import router as coach_chat_router
 from app.routers.coach_notes import router as coach_notes_router
+from app.routers.commitments import router as commitments_router
 from app.routers.companies import router as companies_router
 from app.routers.connections import router as connections_router
 from app.routers.enterprise_outliers import router as enterprise_outliers_router
@@ -60,6 +61,7 @@ app.include_router(churn_risk_router)
 app.include_router(cleaning_rules_router)
 app.include_router(coach_chat_router)
 app.include_router(coach_notes_router)
+app.include_router(commitments_router)
 app.include_router(connections_router)
 app.include_router(enterprise_outliers_router)
 app.include_router(first_read_router)
