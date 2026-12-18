@@ -31,6 +31,7 @@ from app.routers.moves import router as moves_router
 from app.routers.report_edits import router as report_edits_router
 from app.routers.report_template import router as report_template_router
 from app.routers.reports import router as reports_router
+from app.routers.setup_progress import router as setup_progress_router
 from app.routers.showcase import router as showcase_router
 from app.routers.slack_channels import router as slack_channels_router
 from app.routers.weekly_report_imports import router as weekly_report_imports_router
@@ -51,6 +52,7 @@ app.include_router(moves_router)
 app.include_router(report_edits_router)
 app.include_router(report_template_router)
 app.include_router(reports_router)
+app.include_router(setup_progress_router)
 app.include_router(showcase_router)
 app.include_router(slack_channels_router)
 app.include_router(weekly_report_imports_router)
