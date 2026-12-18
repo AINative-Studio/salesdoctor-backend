@@ -11,6 +11,7 @@ import app.connectors.intercom  # noqa: F401 - SD-92: registers the "intercom" c
 import app.connectors.linear  # noqa: F401 - SD-91: registers the "linear" connector
 import app.connectors.pipedrive  # noqa: F401 - SD-93: registers the "pipedrive" connector
 import app.connectors.salesforce  # noqa: F401 - SD-66: registers the "salesforce" connector
+import app.connectors.serviceos  # noqa: F401 - SD-87: registers the "serviceos" connector
 import app.connectors.slack  # noqa: F401 - SD-57: registers the "slack" connector
 import app.connectors.stripe_connector  # noqa: F401 - SD-15: registers the "stripe" connector
 import app.connectors.zendesk  # noqa: F401 - SD-65: registers the "zendesk" connector
