@@ -10,9 +10,7 @@ found" — confirmed again here: no scoped-sharing mechanism (an outside
 party reading one company's data by invitation, not by being a member of
 it) exists anywhere in this repo or in core.
 
-Endpoints (this story's slice of the original four SD-80 endpoints — the
-PATCH endpoint for toggling section visibility is SD-80b's, not built
-here):
+Endpoints (this story's slice of the original four SD-80 endpoints):
 - POST   /companies/{id}/investors              invite by email
 - GET    /companies/{id}/investors               list this company's investors
 - DELETE /companies/{id}/investors/{investor_id} revoke, effective immediately
@@ -30,6 +28,15 @@ invite time (test_investors.py's dedicated RLS test).
 Only a current member of the company may invite or revoke an investor —
 same "_require_company_member" fail-closed pattern as SD-05's
 app/routers/members.py.
+
+SD-80b adds the 4th endpoint this module's docstring previously reserved:
+- PATCH /companies/{id}/investors/{investor_id}  set this investor's
+  visible data-area sections (e.g. {"visible_sections": ["mrr"]} to "show
+  only the scorecard" per the AC's own example). Owner/member-only, same
+  `_require_company_member` guard as invite/revoke. See
+  app/stores/investors.py's `set_visible_sections`/`is_section_visible`
+  for the storage and read-time-check, and app/routers/kpi_trend.py for
+  where that check is actually enforced on a real read path.
 """
 import re
 import uuid
@@ -39,7 +46,7 @@ from pydantic import BaseModel, field_validator
 
 from app.auth.ainative_auth import require_ainative_user
 from app.stores.companies import companies_store
-from app.stores.investors import investors_store
+from app.stores.investors import investors_store, set_visible_sections
 from app.stores.members import members_store
 
 router = APIRouter()
@@ -51,6 +58,16 @@ class Investor(BaseModel):
     id: str
     email: str
     invited_by_user_id: str
+    visible_sections: list[str] | None = None
+
+
+class UpdateInvestorVisibilityRequest(BaseModel):
+    """SD-80b: `visible_sections=None` clears any restriction (back to
+    full SD-80a/81 access); a list, including an empty one, is the
+    owner's explicit choice of exactly which data-area keys this
+    investor may read, re-checked on every subsequent request."""
+
+    visible_sections: list[str] | None = None
 
 
 class InvestorList(BaseModel):
@@ -143,3 +160,31 @@ async def revoke_investor(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Investor not found")
 
     del roster[investor_id]
+
+
+@router.patch(
+    "/companies/{company_id}/investors/{investor_id}",
+    response_model=Investor,
+)
+async def update_investor_visibility(
+    company_id: str,
+    investor_id: str,
+    body: UpdateInvestorVisibilityRequest,
+    user: dict = Depends(require_ainative_user),
+) -> Investor:
+    """SD-80b: the owner chooses which data-area sections this one
+    investor may read (AC: "toggle visibility per report section or data
+    area"). Scoped strictly to this company's own roster — an investor_id
+    that belongs to a different company 404s, same row-level isolation as
+    revoke. The new choice is re-checked on every subsequent read via
+    `is_section_visible`; it is never applied retroactively to a request
+    already in flight, and it never grants access on its own — an
+    investor who has been revoked, or was never invited, stays 403
+    regardless of this value."""
+    _get_company_or_404(company_id)
+    _require_company_member(company_id, user)
+
+    updated = set_visible_sections(company_id, investor_id, body.visible_sections)
+    if updated is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Investor not found")
+    return Investor(**updated)
