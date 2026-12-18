@@ -34,13 +34,41 @@ DoD:
   company_id, and a dedicated test (same pattern as test_kpi_trend.py and
   test_members.py) proves company A's moves are unreachable via company
   B's id.
+
+SD-34: As a user, I want to check off a move, so that the team knows it's
+done.
+
+Endpoint: PATCH /companies/{id}/moves/{move_id}
+
+Acceptance criteria:
+- Checking a move updates it for the whole team: `done` lives on the
+  shared Move record itself (app/stores/moves.py's `set_move_done`), not
+  per-viewer state, so the toggle is visible to every subsequent reader.
+- A person can add their own move: POST /companies/{id}/moves, scoped to
+  the same company-id row-level security as the GET and PATCH endpoints.
+
+"Code to reuse" on the SD-34 issue: "None found. Build new." — confirmed:
+SD-34 only had to wait on SD-33's move model/store landing first (see the
+re-queuing comment on the issue); once that structural piece existed,
+toggling `done` and appending a new move are both small, direct additions
+to that same store — no other service or repo has anything to reuse here.
+
+DoD:
+- Starts with a failing test: tests/test_moves.py's SD-34 section.
+- Read-only connectors: N/A — same as SD-33, this never calls an external
+  connector.
+- No AI arithmetic: `done` is a plain boolean flip; nothing here is
+  computed or ranked by a model.
+- Row-level security test passes: a move can only be read or toggled
+  through the company_id it actually belongs to (see
+  test_checking_a_move_is_scoped_to_its_own_company_row_level_security).
 """
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.auth.ainative_auth import require_ainative_user
 from app.stores.companies import companies_store
-from app.stores.moves import Move, moves_for_role
+from app.stores.moves import Move, get_move, moves_for_role, record_move, set_move_done
 
 router = APIRouter()
 
@@ -50,6 +78,17 @@ MAX_MOVES_PER_ROLE = 5
 class MovesResponse(BaseModel):
     role: str
     moves: list[Move]
+
+
+class CreateMoveRequest(BaseModel):
+    role: str
+    kpi: str
+    title: str = Field(min_length=1)
+    urgency_score: float = 0.0
+
+
+class UpdateMoveRequest(BaseModel):
+    done: bool
 
 
 def _require_company(company_id: str) -> None:
@@ -70,3 +109,47 @@ async def get_moves(
 
     moves = moves_for_role(company_id, role, limit=MAX_MOVES_PER_ROLE)
     return MovesResponse(role=role, moves=moves)
+
+
+@router.post(
+    "/companies/{company_id}/moves",
+    response_model=Move,
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_move(
+    company_id: str,
+    body: CreateMoveRequest,
+    user: dict = Depends(require_ainative_user),
+) -> Move:
+    """SD-34 AC: 'A person can add their own move.' Appends a new move for
+    this company — never overwrites an existing one (record_move's own
+    append-only contract)."""
+    _require_company(company_id)
+
+    return record_move(
+        company_id,
+        role=body.role,
+        kpi=body.kpi,
+        title=body.title,
+        urgency_score=body.urgency_score,
+    )
+
+
+@router.patch("/companies/{company_id}/moves/{move_id}", response_model=Move)
+async def update_move(
+    company_id: str,
+    move_id: str,
+    body: UpdateMoveRequest,
+    user: dict = Depends(require_ainative_user),
+) -> Move:
+    """SD-34 AC: 'Checking a move updates it for the whole team.' Toggles
+    `done` on the shared move record, scoped strictly to this company_id
+    (row-level security) — a move belonging to another company 404s here,
+    same as an unknown move_id."""
+    _require_company(company_id)
+
+    if get_move(company_id, move_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Move not found")
+
+    move = set_move_done(company_id, move_id, body.done)
+    return move

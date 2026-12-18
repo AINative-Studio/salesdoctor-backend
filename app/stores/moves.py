@@ -1,6 +1,6 @@
 """In-process moves store, keyed by company_id.
 
-SD-33 scope only: give each company a place to hold its "Today's Moves" —
+SD-33/SD-34 scope: give each company a place to hold its "Today's Moves" —
 one dict per company, same deliberate in-memory scope as
 app/stores/companies.py (SD-02), app/stores/members.py (SD-05) and
 app/stores/kpi_history.py (SD-22), ahead of SD-04's real dedicated-Postgres
@@ -69,6 +69,26 @@ def record_move(
         urgency_score=urgency_score,
     )
     moves_store.setdefault(company_id, {})[move.id] = move
+    return move
+
+
+def get_move(company_id: str, move_id: str) -> Move | None:
+    """One company's move by id, or None if it doesn't exist for that
+    company. Scoped strictly by company_id — a move_id that belongs to a
+    different company is never returned (row-level security; SD-34)."""
+    return moves_store.get(company_id, {}).get(move_id)
+
+
+def set_move_done(company_id: str, move_id: str, done: bool) -> Move | None:
+    """Toggle one move's done state (SD-34 AC: 'Checking a move updates it
+    for the whole team'). `done` is a single field on the shared move
+    record, not per-viewer state, so this write is immediately visible to
+    every subsequent read of this move, by anyone. Returns the updated
+    move, or None if no such move exists for this company."""
+    move = get_move(company_id, move_id)
+    if move is None:
+        return None
+    move.done = done
     return move
 
 
