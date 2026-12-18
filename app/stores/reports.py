@@ -68,12 +68,29 @@ class ReportFigure(BaseModel):
     pulled_at: Optional[datetime] = None
 
 
+class ReportApproval(BaseModel):
+    """SD-75: the recorded approval of one report version.
+
+    Recorded with core's platform e-signature service (per the AC:
+    "Approval is recorded with the platform e-signature service, naming
+    the version and time.") -- ``signing_reference`` and ``signed_at``
+    come straight from that service's own signed record, never computed
+    locally, so this is the real audit trail, not a local stand-in.
+    """
+
+    signing_reference: str
+    report_id: str = Field(description="The exact report version this approval names.")
+    approved_by_email: str
+    signed_at: str
+
+
 class Report(BaseModel):
     id: str
     company_id: str
     period: str
     created_at: datetime
     figures: List[ReportFigure] = Field(default_factory=list)
+    approval: Optional[ReportApproval] = None
 
 
 #: Keyed by company_id, each entry append-only (never overwritten by a
@@ -142,3 +159,82 @@ def get_report(company_id: str, report_id: str) -> Optional[Report]:
         if report.id == report_id:
             return report
     return None
+
+
+class ReportAlreadyApprovedError(Exception):
+    """Raised when a report version that already carries a signed
+    approval is approved again.
+
+    A report is append-only once created (this module's own docstring);
+    its approval is the same -- a signed e-signature record is evidence
+    and must never be silently replaced by a second one for the same
+    version (same immutability rule core's own document-signatures
+    service enforces with its 409 on an already-signed record).
+    """
+
+
+async def approve_report(
+    company_id: str,
+    report_id: str,
+    *,
+    approver_name: str,
+    approver_email: str,
+) -> Report:
+    """SD-75: approve one report version via core's platform e-signature
+    service (document e-signature API, Issue #11740 -- see
+    app/connectors/document_signatures.py's module docstring for why
+    this API, not the ledger review/sign flow the issue names, is the
+    one actually reachable over HTTP today).
+
+    AC: "Approval is recorded with the platform e-signature service,
+    naming the version and time." Each saved `Report.id` is already
+    "one version" (this module's own docstring: append-only, immutable
+    once created) — `document_id` is this company's stable report
+    identity, and `document_version` is the exact `report.id` approved,
+    so the signed record names exactly which version was approved. The
+    `signed_at` timestamp on the returned record (core's own server
+    time, not computed locally) is what gets stored as the approval
+    time.
+
+    Scoped strictly by company_id — only ever looks up and mutates a
+    report already reachable through *this* company's own bucket
+    (`get_report`), so an id that belongs to a different company can
+    never be approved through this call.
+
+    Raises ReportAlreadyApprovedError if this report version already
+    carries a signed approval — a second approval is never recorded
+    over an existing one.
+    """
+    # Imported lazily to avoid a module-level import cycle between the
+    # store and the connector; also makes monkeypatching the connector's
+    # functions in tests reach this call (the module, not a rebound
+    # local name, is what's patched).
+    from app.connectors import document_signatures as document_signatures_client
+
+    report = get_report(company_id, report_id)
+    if report is None:
+        return None  # type: ignore[return-value]  # caller 404s on None
+
+    if report.approval is not None:
+        raise ReportAlreadyApprovedError(
+            f"Report {report_id} is already approved"
+        )
+
+    created = await document_signatures_client.create_signature_request(
+        document_id=f"salesdoctor-report-{company_id}",
+        document_version=report.id,
+        signer_name=approver_name,
+        signer_email=approver_email,
+    )
+    signed = await document_signatures_client.sign_request(
+        signing_reference=created["signing_reference"],
+        typed_full_name=approver_name,
+    )
+
+    report.approval = ReportApproval(
+        signing_reference=signed["signing_reference"],
+        report_id=report_id,
+        approved_by_email=approver_email,
+        signed_at=signed["signed_at"],
+    )
+    return report
