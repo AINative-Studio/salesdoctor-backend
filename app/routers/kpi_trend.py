@@ -35,13 +35,28 @@ DoD:
   company_id, and a dedicated test (row-level security, same pattern as
   test_members.py) proves company A's history is unreachable via company
   B's id.
+
+SD-81 addendum: this endpoint was previously gated only by
+`require_ainative_user` — ANY authenticated AINative user could read ANY
+company's numbers by id, member or not. SD-81 ("As Paul, I want
+read-only access to AINative Lab, so that I can see how investor sharing
+works") exercises SD-80a's invite/revoke model (issue #88's "Code to
+reuse": "no separate endpoint") against this real read path and closes
+that gap: only a current company member or a live invited investor (per
+`app.stores.investors.can_read_company`) may read this endpoint; anyone
+else gets 403. See tests/test_kpi_trend_investor_access.py. The other
+"numbers" endpoints (metrics/funnel, metrics/enterprise-outliers) are
+not touched here — that is explicit follow-up, not silently absorbed
+into this story.
 """
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 
 from app.auth.ainative_auth import require_ainative_user
 from app.stores.companies import companies_store
+from app.stores.investors import can_read_company
 from app.stores.kpi_history import KpiReading, readings_for_kpi
+from app.stores.members import members_store
 
 router = APIRouter()
 
@@ -67,6 +82,19 @@ class TrendResponse(BaseModel):
 def _require_company(company_id: str) -> None:
     if company_id not in companies_store:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Company not found")
+
+
+def _require_member_or_active_investor(company_id: str, user: dict) -> None:
+    """SD-81: a current member or a live invited investor may read this
+    company's numbers; anyone else fails closed (403) — including an
+    otherwise-authenticated AINative user who is neither, and an
+    investor who has since been revoked (checked live, not cached)."""
+    roster = members_store.get(company_id, {})
+    if not can_read_company(company_id, user["email"], roster):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Not a member of this company or an active invited investor",
+        )
 
 
 def _calculate_delta(current: float, previous: float) -> Comparison:
@@ -101,6 +129,7 @@ async def get_kpi_trend(
     never silently as zero").
     """
     _require_company(company_id)
+    _require_member_or_active_investor(company_id, user)
 
     readings = readings_for_kpi(company_id, kpi)
     comparison = None

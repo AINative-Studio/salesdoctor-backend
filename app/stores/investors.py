@@ -27,3 +27,19 @@ def is_active_investor(company_id: str, email: str) -> bool:
     investor's access at read time, not just at invite time."""
     roster = investors_store.get(company_id, {})
     return any(inv["email"] == email for inv in roster.values())
+
+
+def can_read_company(company_id: str, email: str, members_roster: dict) -> bool:
+    """SD-81: a company's numbers may be read by a current member OR a
+    live invited investor — the two parties SD-80a's invite model was
+    built to distinguish between. `members_roster` is that company's
+    entry from members_store (caller-supplied so this store does not need
+    to import members_store's shape beyond what it is handed).
+
+    This is deliberately re-checked on every call (never cached): an
+    investor's access must end immediately on revocation, same guarantee
+    as `is_active_investor` itself.
+    """
+    if any(m["email"] == email for m in members_roster.values()):
+        return True
+    return is_active_investor(company_id, email)
