@@ -17,10 +17,14 @@ Definition of done also covered here:
 - Row-level security test passes: one company's ledger-synced readings
   must never be reachable, nor overwritten, through another company's id.
 """
+import asyncio
+
 import httpx
+import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.ainative_auth import require_ainative_user
+from app.config import settings
 from app.connectors import ledger_kpis as ledger_kpis_module
 from app.connectors.ledger_kpis import LedgerKpisError
 from app.main import app
@@ -227,8 +231,90 @@ def test_get_ledger_summary_raises_typed_error_on_failure(respx_mock):
         return_value=httpx.Response(503)
     )
 
-    import asyncio
-    import pytest
-
     with pytest.raises(LedgerKpisError):
         asyncio.run(ledger_kpis_module.get_kpi_summary())
+
+
+def test_get_ledger_summary_sends_no_api_key_header_when_unset(respx_mock):
+    route = respx_mock.get("https://api.ainative.studio/api/v1/ledger/kpis/summary").mock(
+        return_value=httpx.Response(200, json=SUMMARY_RESPONSE)
+    )
+    original_key = settings.ainative_api_key
+    settings.ainative_api_key = ""
+    try:
+        asyncio.run(ledger_kpis_module.get_kpi_summary())
+    finally:
+        settings.ainative_api_key = original_key
+
+    assert "X-API-Key" not in route.calls[0].request.headers
+
+
+def test_get_ledger_summary_passes_period_id_as_a_query_param(respx_mock):
+    route = respx_mock.get(
+        "https://api.ainative.studio/api/v1/ledger/kpis/summary", params={"period_id": "2026-11"}
+    ).mock(return_value=httpx.Response(200, json=SUMMARY_RESPONSE))
+
+    asyncio.run(ledger_kpis_module.get_kpi_summary(period_id="2026-11"))
+
+    assert route.called
+
+
+def test_get_trends_calls_the_real_ledger_trends_endpoint(respx_mock):
+    """Unit-level check on the connector client itself: it must call
+    core's real, documented trends endpoint (the 'Code to reuse'
+    endpoint named on the issue), not an invented path, and must
+    comma-join metric names per Ledger's own contract."""
+    trends_response = {
+        "metric_name": "cash_on_hand",
+        "points": [{"period_id": "2026-11", "value": 260_000.0}],
+    }
+    route = respx_mock.get(
+        "https://api.ainative.studio/api/v1/ledger/kpis/trends",
+        params={"metrics": "cash_on_hand,burn_rate"},
+    ).mock(return_value=httpx.Response(200, json=trends_response))
+
+    result = asyncio.run(
+        ledger_kpis_module.get_trends(["cash_on_hand", "burn_rate"])
+    )
+
+    assert route.called
+    assert result == trends_response
+
+
+def test_get_trends_passes_months_as_a_query_param_when_given(respx_mock):
+    route = respx_mock.get(
+        "https://api.ainative.studio/api/v1/ledger/kpis/trends",
+        params={"metrics": "cash_on_hand", "months": "6"},
+    ).mock(return_value=httpx.Response(200, json={"points": []}))
+
+    asyncio.run(ledger_kpis_module.get_trends(["cash_on_hand"], months=6))
+
+    assert route.called
+
+
+def test_get_trends_omits_months_when_not_given(respx_mock):
+    route = respx_mock.get("https://api.ainative.studio/api/v1/ledger/kpis/trends").mock(
+        return_value=httpx.Response(200, json={"points": []})
+    )
+
+    asyncio.run(ledger_kpis_module.get_trends(["cash_on_hand"]))
+
+    assert "months" not in route.calls[0].request.url.params
+
+
+def test_get_trends_raises_typed_error_on_non_2xx_response(respx_mock):
+    respx_mock.get("https://api.ainative.studio/api/v1/ledger/kpis/trends").mock(
+        return_value=httpx.Response(500, json={"detail": "internal error"})
+    )
+
+    with pytest.raises(LedgerKpisError):
+        asyncio.run(ledger_kpis_module.get_trends(["cash_on_hand"]))
+
+
+def test_get_trends_raises_typed_error_on_network_failure(respx_mock):
+    respx_mock.get("https://api.ainative.studio/api/v1/ledger/kpis/trends").mock(
+        side_effect=httpx.ConnectError("connection refused")
+    )
+
+    with pytest.raises(LedgerKpisError):
+        asyncio.run(ledger_kpis_module.get_trends(["cash_on_hand"]))
