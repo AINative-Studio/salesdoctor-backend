@@ -7,6 +7,7 @@ from fastapi import FastAPI
 # connections/sync endpoints can dispatch to it.
 import app.connectors.hubspot  # noqa: F401
 import app.connectors.stripe_connector  # noqa: F401 - SD-15: registers the "stripe" connector
+import app.connectors.zendesk  # noqa: F401 - SD-65: registers the "zendesk" connector
 from app.routers.cleaning_rules import router as cleaning_rules_router
 from app.routers.companies import router as companies_router
 from app.routers.connections import router as connections_router
