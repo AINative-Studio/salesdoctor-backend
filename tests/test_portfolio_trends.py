@@ -181,10 +181,12 @@ def test_revoked_investor_immediately_loses_company_from_portfolio():
     """Live-checked on every request, not cached from invite time — same
     guarantee as is_active_investor/can_read_company."""
     global _current_user
+    _current_user = OWNER
     company = _create_company("Acme Inc")
     record_reading(company["id"], "mrr", date(2026, 12, 1), 10_000.0)
     investor = _invite(company["id"])
 
+    _current_user = INVESTOR
     resp = client.get("/portfolio/trends")
     assert len(resp.json()["trends"]) == 1
 
