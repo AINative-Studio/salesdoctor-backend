@@ -21,6 +21,7 @@ from app.routers.agreed_changes import router as agreed_changes_router
 from app.routers.alert_drafts import router as alert_drafts_router
 from app.routers.alerts import router as alerts_router
 from app.routers.build_log import router as build_log_router
+from app.routers.churn_risk import router as churn_risk_router
 from app.routers.cleaning_rules import router as cleaning_rules_router
 from app.routers.coach_notes import router as coach_notes_router
 from app.routers.companies import router as companies_router
@@ -49,6 +50,7 @@ app.include_router(alerts_router)
 app.include_router(alert_drafts_router)
 app.include_router(companies_router)
 app.include_router(build_log_router)
+app.include_router(churn_risk_router)
 app.include_router(cleaning_rules_router)
 app.include_router(coach_notes_router)
 app.include_router(connections_router)
