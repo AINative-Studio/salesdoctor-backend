@@ -217,6 +217,43 @@ def test_test_connection_false_on_unauthorized(respx_mock):
     assert asyncio.run(connector.test_connection()) is False
 
 
+def test_fetch_rows_skips_transaction_lookup_for_an_account_with_no_id(respx_mock):
+    """An account missing its own id can't be used to look up
+    transactions (there's no /account/{id}/transactions to call) -- it
+    still yields its balance row, but fetch_rows() must skip the
+    transaction-fetch step for it rather than calling Mercury with a
+    literal "None" in the URL."""
+    accounts_with_a_bad_row = {
+        "accounts": [
+            {"nickname": "Untitled", "kind": "checking", "currentBalance": 0, "availableBalance": 0},
+            {"id": "acct_checking_1", "nickname": "Checking", "kind": "checking",
+             "currentBalance": 125000.50, "availableBalance": 124500.00},
+        ]
+    }
+    respx_mock.get(
+        "https://api.mercury.com/api/v1/accounts",
+        headers={"Authorization": "Bearer mercury_test_key_123456"},
+    ).mock(return_value=httpx.Response(200, json=accounts_with_a_bad_row))
+    txn_route = respx_mock.get(
+        "https://api.mercury.com/api/v1/account/acct_checking_1/transactions",
+        headers={"Authorization": "Bearer mercury_test_key_123456"},
+    ).mock(return_value=httpx.Response(200, json=TRANSACTIONS_PAGE_CHECKING))
+
+    connector = MercuryConnector(api_key="mercury_test_key_123456", company_id="company-x")
+
+    import asyncio
+
+    rows = asyncio.run(_collect(connector))
+
+    balance_rows = [r for r in rows if r["record_type"] == "balance"]
+    assert len(balance_rows) == 2
+    assert any(r["external_id"] is None for r in balance_rows)
+
+    transaction_rows = [r for r in rows if r["record_type"] == "transaction"]
+    assert {r["external_id"] for r in transaction_rows} == {"txn_1", "txn_2"}
+    assert txn_route.call_count == 1
+
+
 def test_a_rerun_does_not_create_duplicate_stored_rows(respx_mock):
     """AC: 'A rerun does not create duplicate transactions.'"""
     _mock_mercury_api(respx_mock)

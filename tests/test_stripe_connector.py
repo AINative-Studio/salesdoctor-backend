@@ -129,6 +129,44 @@ def test_fetch_rows_reads_subscriptions_and_revenue_with_the_readonly_key(respx_
     assert revenue_ids == {"ch_1", "ch_2"}
 
 
+def test_fetch_rows_follows_pagination_across_multiple_pages(respx_mock):
+    """AC: 'A sync reads subscriptions and revenue with a read-only key'
+    -- a company with more than one page of subscriptions must still get
+    all of them, not just the first 100."""
+    subscriptions_page_one = {
+        "object": "list",
+        "data": [{"id": "sub_1", "object": "subscription", "status": "active", "customer": "cus_1"}],
+        "has_more": True,
+    }
+    subscriptions_page_two = {
+        "object": "list",
+        "data": [{"id": "sub_2", "object": "subscription", "status": "active", "customer": "cus_2"}],
+        "has_more": False,
+    }
+    sub_route = respx_mock.get(
+        "https://api.stripe.com/v1/subscriptions",
+        headers={"Authorization": "Bearer rk_test_readonly_123456"},
+    )
+    sub_route.side_effect = [
+        httpx.Response(200, json=subscriptions_page_one),
+        httpx.Response(200, json=subscriptions_page_two),
+    ]
+    respx_mock.get(
+        "https://api.stripe.com/v1/charges",
+        headers={"Authorization": "Bearer rk_test_readonly_123456"},
+    ).mock(return_value=httpx.Response(200, json=CHARGES_PAGE))
+
+    connector = StripeConnector(api_key="rk_test_readonly_123456", company_id="company-x")
+
+    rows = asyncio.run(_collect(connector))
+
+    subscription_ids = {row["external_id"] for row in rows if row["record_type"] == "subscription"}
+    assert subscription_ids == {"sub_1", "sub_2"}
+    assert len(sub_route.calls) == 2
+    second_request_params = dict(sub_route.calls[1].request.url.params)
+    assert second_request_params["starting_after"] == "sub_1"
+
+
 def test_fetch_rows_only_ever_issues_get_requests(respx_mock):
     """AC / DoD: Read-only connectors — never write/create/update/delete."""
     _mock_stripe_api(respx_mock)

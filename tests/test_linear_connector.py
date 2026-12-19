@@ -220,6 +220,89 @@ def test_test_connection_false_on_graphql_error_response(respx_mock):
     assert asyncio.run(connector.test_connection()) is False
 
 
+def test_fetch_rows_raises_on_a_graphql_errors_body_mid_iteration(respx_mock):
+    """fetch_rows() itself must not silently yield nothing on a GraphQL
+    error body -- unlike test_connection(), which translates the same
+    shape into a plain False, a sync actually iterating rows needs to see
+    the failure as a real exception rather than an empty, misleadingly
+    "successful" page."""
+    respx_mock.post(_GRAPHQL_URL).mock(
+        return_value=httpx.Response(200, json={"errors": [{"message": "rate limited"}]})
+    )
+    connector = LinearConnector(api_key=_API_KEY, company_id="company-x")
+
+    import asyncio
+
+    async def _collect():
+        return [row async for row in connector.fetch_rows()]
+
+    try:
+        asyncio.run(_collect())
+        assert False, "expected a ValueError for a GraphQL errors body"
+    except ValueError as exc:
+        assert "Linear API error" in str(exc)
+
+
+def test_fetch_rows_follows_pagination_across_multiple_pages(respx_mock):
+    """AC: It reads tasks through the shared connector contract -- a
+    company with more issues than fit in one GraphQL page must still get
+    all of them, not just the first page."""
+    page_one = {
+        "data": {
+            "issues": {
+                "nodes": [
+                    {
+                        "id": "issue-1",
+                        "title": "Onboard Acme Inc",
+                        "state": {"name": "In Progress"},
+                        "dueDate": "2026-01-15",
+                        "assignee": None,
+                        "description": None,
+                    }
+                ],
+                "pageInfo": {"hasNextPage": True, "endCursor": "cursor-abc"},
+            }
+        }
+    }
+    page_two = {
+        "data": {
+            "issues": {
+                "nodes": [
+                    {
+                        "id": "issue-2",
+                        "title": "Launch Beta Corp",
+                        "state": {"name": "Todo"},
+                        "dueDate": "2026-02-01",
+                        "assignee": None,
+                        "description": None,
+                    }
+                ],
+                "pageInfo": {"hasNextPage": False, "endCursor": None},
+            }
+        }
+    }
+    route = respx_mock.post(_GRAPHQL_URL)
+    route.side_effect = [
+        httpx.Response(200, json=page_one),
+        httpx.Response(200, json=page_two),
+    ]
+    connector = LinearConnector(api_key=_API_KEY, company_id="company-x")
+
+    import asyncio
+
+    async def _collect():
+        return [row async for row in connector.fetch_rows()]
+
+    rows = asyncio.run(_collect())
+
+    assert {row["external_id"] for row in rows} == {"issue-1", "issue-2"}
+    assert len(route.calls) == 2
+    import json as _json
+
+    second_request_body = _json.loads(route.calls[1].request.content)
+    assert second_request_body.get("variables", {}).get("after") == "cursor-abc"
+
+
 def test_a_rerun_does_not_create_duplicate_stored_rows(respx_mock):
     """AC: implicit idempotency, same convention as every other connector
     in this contract -- a rerun with the same upstream id overwrites in

@@ -39,7 +39,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.auth.ainative_auth import require_ainative_user
-from app.connectors.rlhf_feedback import RlhfFeedbackError
+from app.connectors.rlhf_feedback import RlhfFeedbackError, submit_feedback
 from app.main import app
 from app.stores.alert_votes import alert_votes_store
 from app.stores.alerts import alerts_store, publish_alert
@@ -276,6 +276,31 @@ def test_log_interaction_calls_the_real_rlhf_endpoint(respx_mock):
 
     assert route.called
     assert result["interaction_id"] == INTERACTION_RESPONSE["interaction_id"]
+
+
+def test_submit_feedback_includes_an_optional_comment_in_the_payload(respx_mock):
+    """submit_feedback()'s comment parameter is optional and no caller
+    in this repo passes one today -- directly exercise the branch that
+    adds it to the outgoing payload when it is supplied."""
+    route = respx_mock.post(
+        "https://api.ainative.studio/api/v1/projects/proj-1/rlhf/feedback"
+    ).mock(return_value=httpx.Response(201, json=FEEDBACK_RESPONSE))
+
+    import asyncio
+
+    asyncio.run(
+        submit_feedback(
+            project_id="proj-1",
+            interaction_id="aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            feedback_type="thumbs_up",
+            comment="confirmed with the customer",
+        )
+    )
+
+    import json as _json
+
+    sent_body = _json.loads(route.calls.last.request.content)
+    assert sent_body["comment"] == "confirmed with the customer"
 
 
 def test_submit_feedback_raises_typed_error_on_failure(respx_mock):

@@ -225,6 +225,22 @@ def test_test_connection_false_on_malformed_credential():
     assert asyncio.run(connector.test_connection()) is False
 
 
+def test_test_connection_false_on_credential_with_an_empty_access_token(respx_mock):
+    """A credential with the '|' separator present but one side empty
+    (e.g. the instance URL was saved with no access token) is a
+    different malformed case than having no separator at all -- it must
+    fail the same way, never crash or silently call Salesforce with a
+    blank bearer token."""
+    connector = SalesforceConnector(
+        api_key="https://acme.my.salesforce.com|", company_id="company-x"
+    )
+
+    import asyncio
+
+    assert asyncio.run(connector.test_connection()) is False
+    assert len(respx_mock.calls) == 0
+
+
 def test_test_connection_false_on_unauthorized(respx_mock):
     respx_mock.get(url__regex=r".*/query\?q=SELECT.*").mock(
         return_value=httpx.Response(401, json=[{"message": "Session expired or invalid"}])
