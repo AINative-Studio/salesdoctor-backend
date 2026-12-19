@@ -21,7 +21,7 @@ hours config endpoints, and row-level security.
 """
 from datetime import datetime, timedelta, timezone
 
-from app.metrics.speed_to_lead import calculate_speed_to_lead
+from app.metrics.speed_to_lead import _business_hours_elapsed, calculate_speed_to_lead
 from app.stores.business_hours import BusinessHours
 
 UTC_9_TO_5_MON_FRI = BusinessHours(
@@ -138,3 +138,19 @@ def test_each_late_lead_is_counted_across_multiple_leads():
     assert result.on_time_count == 1
     assert result.late_count == 1
     assert result.missing_count == 1
+
+
+def test_business_hours_elapsed_is_zero_when_end_is_not_after_start():
+    """_business_hours_elapsed's own early-return guard: a response that
+    is at or before its own creation time (clock skew between synced
+    rows, or the exact same instant) has zero elapsed business time, not
+    a negative or nonsensical duration."""
+    created_at = datetime(2026, 1, 5, 10, 0, tzinfo=timezone.utc)  # Monday
+
+    same_instant = _business_hours_elapsed(created_at, created_at, UTC_9_TO_5_MON_FRI)
+    before = _business_hours_elapsed(
+        created_at, created_at - timedelta(hours=1), UTC_9_TO_5_MON_FRI
+    )
+
+    assert same_instant == 0.0
+    assert before == 0.0

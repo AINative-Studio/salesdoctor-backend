@@ -288,6 +288,58 @@ def test_send_report_sends_the_approved_report_to_every_saved_recipient(monkeypa
         assert "2026-12" in call["subject"] or "2026-12" in call["html_body"]
 
 
+def test_send_report_returns_502_when_the_email_connector_fails(monkeypatch):
+    """A failed/unreachable Resend send must surface as a retryable 502,
+    not a 500 -- same translation pattern every other connector-backed
+    router in this service uses for EmailSendError/ChatCompletionsError/
+    etc."""
+    company_id = _create_company()
+    report_id = _create_report(company_id)
+    _approve_report(company_id, report_id, monkeypatch)
+    client.put(
+        f"/companies/{company_id}/report-recipients",
+        json={"emails": ["investor@example.com"]},
+    )
+
+    async def _failing_send_email(to_email, subject, html_body):
+        raise email_send_module.EmailSendError("connection reset")
+
+    monkeypatch.setattr(email_send_module, "send_email", _failing_send_email)
+
+    resp = client.post(f"/companies/{company_id}/reports/{report_id}/send")
+
+    assert resp.status_code == 502
+    assert "email send failed" in resp.json()["detail"].lower()
+
+
+def test_send_report_renders_a_missing_figure_as_the_literal_string_missing(monkeypatch):
+    """_render_report_html's own convention (matching app/stores/
+    reports.py's 'missing' convention, code-quality.md: 'a value that
+    couldn't be computed shows as missing, never silently as zero'): a
+    report figure with no saved reading (value is None) must render as
+    the literal word 'missing' in the sent email body, not a blank or a
+    fabricated 0."""
+    calls = _stub_send_email(monkeypatch)
+    company_id = _create_company()
+    # "nrr" has never had a reading recorded, so its figure.value is None.
+    resp = client.post(
+        f"/companies/{company_id}/reports",
+        json={"period": "2026-12", "kpis": {"nrr": "Net Revenue Retention"}},
+    )
+    report_id = resp.json()["id"]
+    _approve_report(company_id, report_id, monkeypatch)
+    client.put(
+        f"/companies/{company_id}/report-recipients",
+        json={"emails": ["investor@example.com"]},
+    )
+
+    resp = client.post(f"/companies/{company_id}/reports/{report_id}/send")
+
+    assert resp.status_code == 200, resp.text
+    assert len(calls) == 1
+    assert "Net Revenue Retention: missing" in calls[0]["html_body"]
+
+
 def test_send_report_is_isolated_per_company():
     """Row-level security: a report id that belongs to a different
     company must 404, never be sendable cross-tenant."""

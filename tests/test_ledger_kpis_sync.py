@@ -167,6 +167,51 @@ def test_sync_stores_each_metric_as_a_kpi_history_reading(respx_mock):
     assert readings[0]["value"] == 250_000.0
 
 
+def test_sync_skips_a_metric_with_no_numeric_value_rather_than_recording_a_fabricated_zero(
+    respx_mock,
+):
+    """A metric with metric_value: null on Ledger's side must be skipped
+    entirely -- never recorded as a fabricated 0 (code-quality.md: 'a
+    value that couldn't be computed shows as missing, never silently as
+    zero')."""
+    payload = {
+        "metrics": [
+            {
+                "metric_name": "cash_on_hand",
+                "metric_value": 250_000.0,
+                "metric_unit": "usd",
+                "period_id": "2026-12",
+                "delta_percent": -4.2,
+                "delta_absolute": -11_000.0,
+                "comparison_type": "month_over_month",
+            },
+            {
+                "metric_name": "runway_months",
+                "metric_value": None,
+                "metric_unit": "months",
+                "period_id": "2026-12",
+                "delta_percent": None,
+                "delta_absolute": None,
+                "comparison_type": None,
+            },
+        ],
+        "period_id": "2026-12",
+        "organization_id": "org-acme",
+    }
+    _mock_ledger_summary(respx_mock, payload)
+    company_id = _create_company()
+
+    resp = client.post(f"/companies/{company_id}/kpis/ledger-sync")
+
+    assert resp.status_code == 200
+    kpis = {f["kpi"] for f in resp.json()["figures"]}
+    assert kpis == {"cash_on_hand"}
+    assert "runway_months" not in kpis
+
+    trend_resp = client.get(f"/companies/{company_id}/kpis/runway_months/trend")
+    assert trend_resp.json()["readings"] == []
+
+
 def test_sync_404s_for_unknown_company():
     resp = client.post("/companies/does-not-exist/kpis/ledger-sync")
     assert resp.status_code == 404

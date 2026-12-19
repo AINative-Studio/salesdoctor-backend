@@ -248,3 +248,45 @@ def test_revoked_investor_still_gets_403_regardless_of_section_toggles():
     _current_user = INVESTOR
     resp = client.get(f"/companies/{company['id']}/kpis/mrr/trend")
     assert resp.status_code == 403
+
+
+def test_is_section_visible_skips_a_roster_row_for_a_different_email():
+    """Direct store-level coverage: is_section_visible loops the whole
+    roster looking for the row matching `email`, skipping every row that
+    doesn't (the `continue` branch) — exercised here with a second
+    investor in the same company's roster whose email isn't the one
+    being checked, and whose own restriction must never leak onto the
+    first investor's result."""
+    from app.stores.investors import investors_store, is_section_visible
+
+    company = _create_company()
+    _invite_investor(company["id"], email=INVESTOR["email"])
+    _invite_investor(company["id"], email="second-investor@example.com")
+
+    # Toggle a restriction on the second investor's own row only.
+    roster = investors_store[company["id"]]
+    second_investor_id = next(
+        inv_id
+        for inv_id, inv in roster.items()
+        if inv["email"] == "second-investor@example.com"
+    )
+    roster[second_investor_id]["visible_sections"] = ["mrr"]
+
+    # Checking the FIRST investor's email must skip over the second
+    # investor's row (continue) and fall through to the first investor's
+    # own unrestricted (visible_sections=None) row.
+    assert is_section_visible(company["id"], INVESTOR["email"], "mrr") is True
+
+
+def test_is_section_visible_returns_false_when_no_roster_row_matches_the_email():
+    """Direct store-level coverage: the function's final `return False`
+    when the roster has no row for `email` at all -- reachable in
+    practice only by calling the store directly, since the router's own
+    access check (can_read_company/is_active_investor) already fails
+    closed before this helper is ever consulted for a non-investor."""
+    from app.stores.investors import is_section_visible
+
+    company = _create_company()
+    _invite_investor(company["id"], email=INVESTOR["email"])
+
+    assert is_section_visible(company["id"], "not-on-the-roster@example.com", "mrr") is False

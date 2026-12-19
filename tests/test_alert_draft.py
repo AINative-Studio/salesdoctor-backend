@@ -164,6 +164,24 @@ def test_post_draft_stores_and_can_be_listed():
 # --- DoD: row-level security test ------------------------------------------
 
 
+def test_post_draft_returns_502_when_drafting_service_is_unavailable(monkeypatch):
+    """The router's ChatCompletionsError -> 502 branch: a failed/unreach-
+    able chat-completions call must surface as a retryable 502, not a
+    500 or a silently-empty draft."""
+    company_id = _create_company()
+    alert = publish_alert(company_id, "Buyer went quiet after the demo")
+
+    async def _failing_complete(prompt: str) -> str:
+        raise chat_completions_module.ChatCompletionsError("connection reset")
+
+    monkeypatch.setattr(chat_completions_module, "complete", _failing_complete)
+
+    resp = client.post(f"/companies/{company_id}/alerts/{alert.id}/draft")
+
+    assert resp.status_code == 502
+    assert "unavailable" in resp.json()["detail"].lower()
+
+
 def test_alert_draft_is_isolated_per_company_row_level_security():
     """DoD: Row-level security test passes.
 

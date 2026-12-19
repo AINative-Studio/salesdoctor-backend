@@ -163,6 +163,57 @@ def test_metric_uses_the_companys_own_business_hours():
     assert body["leads"][0]["response_status"] == "on_time"
 
 
+def test_lead_row_with_no_first_synced_at_is_skipped_defensively():
+    """Defensive guard: a lead row somehow missing _first_synced_at (not
+    producible by the current crm_records.upsert_record, which always
+    stamps it on first insert -- but this endpoint does not assume that
+    invariant holds forever) has nothing to measure speed-to-lead
+    against, so it is skipped rather than crashing or being counted with
+    a fabricated timestamp."""
+    company_id = _create_company()
+    upsert_record(
+        company_id, "hubspot", "lead", "lead-broken",
+        {"record_type": "lead", "external_id": "lead-broken"},
+    )
+    # Simulate a row with no _first_synced_at stamp at all.
+    del crm_records_store[(company_id, "hubspot", "lead", "lead-broken")]["_first_synced_at"]
+
+    resp = client.get(f"/companies/{company_id}/metrics/speed-to-lead")
+
+    assert resp.status_code == 200
+    assert resp.json()["leads"] == []
+
+
+def test_activity_row_with_no_lead_id_or_first_synced_at_is_skipped_defensively():
+    """Same defensive guard on the activity/first-response side: a note
+    or activity row missing lead_id, or missing _first_synced_at, cannot
+    be attributed to any lead's first-response time, so it must never be
+    counted as that lead's response -- the lead still reports 'missing'
+    rather than a wrong or fabricated response time."""
+    company_id = _create_company()
+    created_at = datetime(2026, 1, 5, 10, 0, tzinfo=timezone.utc)
+    _seed_lead(company_id, "lead-1", created_at)
+
+    # An activity row with no lead_id at all.
+    upsert_record(
+        company_id, "hubspot", "note", "note-no-lead-id",
+        {"record_type": "note", "external_id": "note-no-lead-id"},
+    )
+
+    # An activity row that does name lead-1 but has no _first_synced_at.
+    upsert_record(
+        company_id, "hubspot", "activity", "activity-no-timestamp",
+        {"record_type": "activity", "external_id": "activity-no-timestamp", "lead_id": "lead-1"},
+    )
+    del crm_records_store[(company_id, "hubspot", "activity", "activity-no-timestamp")]["_first_synced_at"]
+
+    resp = client.get(f"/companies/{company_id}/metrics/speed-to-lead")
+    body = resp.json()
+
+    assert body["leads"][0]["response_status"] == "missing"
+    assert body["missing_count"] == 1
+
+
 def test_speed_to_lead_is_scoped_strictly_by_company_id_row_level_security():
     """A company A lead counted as late must never show up in company
     B's speed-to-lead metric, and vice versa — the row-level isolation

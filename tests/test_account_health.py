@@ -300,3 +300,20 @@ def test_account_health_is_isolated_per_company_row_level_security():
 
     resp_wrong_id = client.get(f"/companies/{uuid.uuid4()}/accounts")
     assert resp_wrong_id.status_code == 404
+
+
+def test_is_flagged_is_true_when_churn_risk_has_at_least_one_reason():
+    """Direct unit coverage of the exported `is_flagged` helper. AC: 'A
+    flagged account always has a reason from real data' -- read the
+    other direction, any churn risk carrying a real reason is flagged."""
+    from app.metrics.account_health import is_flagged
+    from app.metrics.churn_risk import ChurnRisk, RiskReason
+
+    risky = ChurnRisk(
+        risk_score=0.6,
+        reasons=[RiskReason(signal="inactivity", detail="No sync in 30 days", weight=0.6)],
+    )
+    healthy = ChurnRisk(risk_score=0.0, reasons=[])
+
+    assert is_flagged(risky) is True
+    assert is_flagged(healthy) is False

@@ -141,6 +141,17 @@ def test_put_business_hours_rejects_an_unknown_timezone():
     assert resp.status_code == 422
 
 
+def test_put_business_hours_rejects_an_out_of_range_work_day():
+    """_validate_work_days: an entry outside 0 (Monday)..6 (Sunday) must
+    be rejected, not silently accepted as a day that doesn't exist."""
+    company_id = _create_company()
+    resp = client.put(
+        f"/companies/{company_id}/business-hours",
+        json={"timezone": "UTC", "work_days": [0, 1, 7], "start_hour": 9, "end_hour": 17},
+    )
+    assert resp.status_code == 422
+
+
 def test_put_business_hours_rejects_end_hour_before_start_hour():
     company_id = _create_company()
     resp = client.put(

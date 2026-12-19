@@ -163,6 +163,27 @@ def test_post_edits_prompt_changes_wording_never_a_number():
     assert "45678" in commentary.replace(",", "").replace(".0", "")
 
 
+def test_post_edits_returns_502_when_drafting_service_is_unavailable(monkeypatch):
+    """The router's ChatCompletionsError -> 502 branch: a failed/unreach-
+    able chat-completions call must surface as a retryable 502, not a
+    500 or a silently-empty draft."""
+    company_id = _create_company()
+    report = _create_report(company_id)
+
+    async def _failing_complete(prompt: str) -> str:
+        raise chat_completions_module.ChatCompletionsError("connection reset")
+
+    monkeypatch.setattr(chat_completions_module, "complete", _failing_complete)
+
+    resp = client.post(
+        f"/companies/{company_id}/reports/{report['id']}/edits",
+        json={"prompt": "Make it punchier"},
+    )
+
+    assert resp.status_code == 502
+    assert "unavailable" in resp.json()["detail"].lower()
+
+
 def test_post_edits_rejects_model_reply_that_tampers_with_a_locked_number(monkeypatch):
     """Structural enforcement, not prompt discipline alone: a model reply
     that drops a figure's locked placeholder and invents its own number

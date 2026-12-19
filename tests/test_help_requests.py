@@ -44,12 +44,27 @@ VERIFIED_USER = {
     "role": "user",
 }
 
+NON_MEMBER_USER = {
+    "status": "READY",
+    "email": "outsider@example.com",
+    "user_id": "99999999-9999-9999-9999-999999999999",
+    "project_id": "proj-1",
+    "organization_id": "org-1",
+    "auth_method": "api_key",
+    "tier": "pro",
+    "role": "user",
+}
+
+_current_user = VERIFIED_USER
+
 
 def _override_verified_user():
-    return VERIFIED_USER
+    return _current_user
 
 
 def setup_function():
+    global _current_user
+    _current_user = VERIFIED_USER
     companies_store.clear()
     help_requests_store.clear()
     app.dependency_overrides[require_ainative_user] = _override_verified_user
@@ -88,6 +103,23 @@ def test_post_help_request_404s_for_unknown_company():
     )
 
     assert resp.status_code == 404
+
+
+def test_post_help_request_rejects_a_non_member_with_403():
+    """_require_company_member fails closed: an otherwise-authenticated
+    AINative user who simply isn't on this company's roster must be
+    rejected, same pattern as SD-05's members.py and SD-80a's
+    investors.py."""
+    global _current_user
+    company_id = _create_company()
+    _current_user = NON_MEMBER_USER
+
+    resp = client.post(
+        f"/companies/{company_id}/help-requests",
+        json={"gap": "No churn alerting", "tool": "Stripe"},
+    )
+
+    assert resp.status_code == 403
 
 
 def test_post_help_request_rejects_missing_gap():
@@ -174,6 +206,16 @@ def test_get_help_requests_requires_authentication():
     resp = client.get(f"/companies/{company_id}/help-requests")
 
     assert resp.status_code in (401, 403)
+
+
+def test_get_help_requests_rejects_a_non_member_with_403():
+    global _current_user
+    company_id = _create_company()
+    _current_user = NON_MEMBER_USER
+
+    resp = client.get(f"/companies/{company_id}/help-requests")
+
+    assert resp.status_code == 403
 
 
 def test_get_help_requests_404s_for_unknown_company():

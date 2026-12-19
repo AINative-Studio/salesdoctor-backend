@@ -41,6 +41,7 @@ import json
 
 from fastapi.testclient import TestClient
 
+import app.routers.alerts as alerts_router_module
 from app.auth.ainative_auth import require_ainative_user
 from app.main import app
 from app.stores.alerts import alerts_store, publish_alert, subscribe
@@ -143,6 +144,35 @@ def test_alerts_stream_sends_a_connected_event_then_the_new_alert():
         event = json.loads(second[len("data: "):])
         assert event["type"] == "alert"
         assert event["data"]["message"] == "Deal gone dark"
+
+
+def test_alerts_stream_sends_a_keepalive_frame_when_idle(monkeypatch):
+    """When no alert is published before KEEPALIVE_SECONDS elapses, the
+    stream must still push a `keepalive` frame rather than letting an
+    idle connection go silent (AC's "within a minute" guarantee depends
+    on the connection itself never looking dead). Patches the router's
+    own KEEPALIVE_SECONDS down to a few milliseconds so the test doesn't
+    have to wait 30 real seconds for the timeout branch."""
+    monkeypatch.setattr(alerts_router_module, "KEEPALIVE_SECONDS", 0.01)
+    company = _create_company()
+
+    with client.stream("GET", f"/companies/{company['id']}/alerts/stream") as resp:
+        assert resp.status_code == 200
+        lines = resp.iter_lines()
+
+        def _next_data_line():
+            for line in lines:
+                if line.startswith("data: "):
+                    return line
+            raise AssertionError("stream ended before a data line arrived")
+
+        first = _next_data_line()
+        connected = json.loads(first[len("data: "):])
+        assert connected["type"] == "connected"
+
+        second = _next_data_line()
+        event = json.loads(second[len("data: "):])
+        assert event["type"] == "keepalive"
 
 
 def test_alerts_published_for_one_company_never_reach_another_companys_stream_row_level_security():
