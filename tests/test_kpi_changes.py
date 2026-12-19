@@ -332,3 +332,25 @@ def test_changes_is_scoped_to_its_own_company_row_level_security():
 
     assert resp.status_code == 200
     assert resp.json()["kpis"] == []
+
+
+def test_is_section_visible_to_caller_returns_true_for_a_non_member_non_investor():
+    """Direct unit coverage of the private helper's own not-an-active-
+    investor branch. In the real request flow this is unreachable
+    through the HTTP endpoint -- _require_member_or_active_investor
+    already 403s before this helper ever runs, so by the time it's
+    called the caller is guaranteed to be a member or an active
+    investor (same precedent as kpi_trend.py's own
+    test_require_section_visible_to_investor_... test). This line only
+    guards a caller who stopped being an active investor in the moment
+    between the two checks (e.g. revoked concurrently) -- defensive, not
+    reachable through a normal request, but still a real branch this
+    function's own logic defines."""
+    from app.routers.kpi_changes import _is_section_visible_to_caller
+
+    company = _create_company()
+    neither_member_nor_investor = {"email": "nobody@example.com"}
+
+    assert _is_section_visible_to_caller(
+        company["id"], "mrr", neither_member_nor_investor
+    )

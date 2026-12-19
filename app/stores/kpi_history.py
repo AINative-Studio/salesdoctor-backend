@@ -60,3 +60,20 @@ def readings_for_kpi(company_id: str, kpi: str) -> List[KpiReading]:
     readings = list(kpi_history_store.get((company_id, kpi), []))
     readings.sort(key=lambda r: r.week_of)
     return readings
+
+
+def kpi_names_for_company(company_id: str) -> List[str]:
+    """Every distinct KPI name this company has at least one recorded
+    reading for, sorted for a stable response order. Scoped strictly by
+    company_id — never includes a KPI name only ever recorded under a
+    different company's id.
+
+    There is no fixed "headline KPI" registry anywhere in this repo (see
+    this module's own docstring and app/stores/reports.py's) — "every
+    KPI" for a company (SD-23) is discovered from this store itself,
+    whatever names a caller has already recorded readings under, never a
+    hardcoded list.
+    """
+    return sorted(
+        kpi for (cid, kpi) in kpi_history_store.keys() if cid == company_id
+    )
