@@ -26,22 +26,25 @@ DoD:
 - Read-only connectors: N/A — this endpoint only reads this service's
   own kpi_history_store; nothing here calls out to or writes back to a
   connector.
-- No AI arithmetic: `_direction_for` is plain, deterministic Python —
+- No AI arithmetic: `_build_change` is plain, deterministic Python —
   no model call computes or touches these numbers.
 - Row-level security test passes: KPI names and readings are looked up
   strictly by company_id, and a dedicated test (same pattern as
   test_kpi_trend.py's) proves company A's KPI history is unreachable
   through company B's id.
 
-Auth/visibility: reuses kpi_trend.py's `_require_company`,
-`_require_member_or_active_investor`, and
-`_require_section_visible_to_investor` verbatim — same SD-81/SD-80b
-behavior (only a member or an active invited investor may read a
-company's numbers at all). Unlike the single-KPI trend endpoint,
-section-visibility narrowing here filters per KPI rather than 403ing the
-whole request: this is a multi-KPI response, and an investor whose owner
-has restricted some sections may still be legitimately sharing others. A
-company member is exempt from this narrowing, same as kpi_trend.py.
+Auth/visibility: reuses kpi_trend.py's `_require_company` and
+`_require_member_or_active_investor` verbatim — same SD-81 behavior
+(only a member or an active invited investor may read a company's
+numbers at all). Section visibility (SD-80b) is checked with
+`_is_section_visible_to_caller` below rather than kpi_trend.py's
+`_require_section_visible_to_investor`: that helper raises 403 for one
+named KPI, which is right for a single-KPI endpoint but wrong here — an
+investor whose owner has restricted some sections may still be
+legitimately sharing others, so this is a per-KPI filter predicate, not
+an all-or-nothing request-level guard. Same underlying rule and the
+same member exemption either way (`app.stores.investors.is_section_visible`,
+re-checked on every call, never cached from invite or toggle time).
 """
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel
