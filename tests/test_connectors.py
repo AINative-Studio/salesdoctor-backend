@@ -8,6 +8,8 @@ Acceptance criteria under test:
 """
 import asyncio
 
+import pytest
+
 from app.connectors.base import BaseConnector, ConnectorStatus, SyncRun
 from app.connectors.registry import CONNECTOR_REGISTRY, register_connector
 
@@ -134,3 +136,27 @@ def test_adding_a_stub_connector_needs_no_change_outside_its_own_code():
     assert CONNECTOR_REGISTRY["stub-brand-new"] is _BrandNewStub
 
     del CONNECTOR_REGISTRY["stub-brand-new"]
+
+
+def test_registering_a_connector_with_no_tool_name_is_rejected():
+    """register_connector guards against a connector that forgets to set
+    a non-empty `tool` name -- registering it under "" would silently
+    make it unreachable by every tool-name lookup in this contract
+    (the router's _require_connector, every sync/test/status route) while
+    still occupying a registry slot, so this is refused outright with a
+    clear error rather than registered broken.
+    """
+    with pytest.raises(ValueError, match="must set a non-empty `tool` name"):
+
+        @register_connector
+        class _NoToolNameStub(BaseConnector):
+            tool = ""
+
+            async def test_connection(self) -> bool:
+                return True
+
+            async def fetch_rows(self):
+                if False:
+                    yield {}
+
+    assert "" not in CONNECTOR_REGISTRY
