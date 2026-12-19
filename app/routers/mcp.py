@@ -226,7 +226,7 @@ async def mcp_tool_call(
     spec = TOOLS.get(body.tool)
     if spec is None:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail={
                 "error": "unknown_tool",
                 "message": f"Unknown tool '{body.tool}'. Available tools: {sorted(TOOLS.keys())}",

@@ -75,4 +75,4 @@ async def post_investor_update(
     except ValueError as exc:
         # Same structural number-locking rejection as
         # app/routers/report_edits.py's own 422.
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc

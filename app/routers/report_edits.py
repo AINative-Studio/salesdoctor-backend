@@ -102,7 +102,7 @@ async def post_report_edit(
         # AC: "never a number" -- the model reply failed the structural
         # number-locking check. Refuse rather than serve a draft that
         # might misstate this company's real figures.
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, str(exc)) from exc
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
 
 @router.get(

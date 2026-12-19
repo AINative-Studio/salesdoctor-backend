@@ -140,7 +140,7 @@ async def post_company_report_send(
     recipients = get_report_recipients(company_id)
     if not recipients.emails:
         raise HTTPException(
-            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
             "No recipient list saved for this company",
         )
 
