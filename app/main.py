@@ -43,6 +43,7 @@ from app.routers.help_requests import router as help_requests_router
 from app.routers.investor_update import router as investor_update_router
 from app.routers.investors import router as investors_router
 from app.routers.kpi_changes import router as kpi_changes_router
+from app.routers.kpi_goals import router as kpi_goals_router
 from app.routers.kpi_trend import router as kpi_trend_router
 from app.routers.kpis import router as kpis_router
 from app.routers.launch_velocity import router as launch_velocity_router
@@ -86,6 +87,7 @@ app.include_router(help_requests_router)
 app.include_router(investor_update_router)
 app.include_router(investors_router)
 app.include_router(kpi_changes_router)
+app.include_router(kpi_goals_router)
 app.include_router(kpi_trend_router)
 app.include_router(kpis_router)
 app.include_router(launch_velocity_router)
