@@ -10,23 +10,35 @@ Acceptance criteria:
 This router is the foundation for five later, separate stories that each
 add one more field's real content without changing this response's
 shape:
-- SD-20 (source + pulled-time + verified/watch/corrected/missing label)
-- SD-21 (role views over this same data)
+- SD-20 (source + pulled-time + verified/watch/corrected/missing label
+  -- now built)
+- SD-21 (role views over this same data -- now built: an optional
+  `role` query param filters the six KPIs down to one of four role
+  views via app/metrics/role_views.py, never recomputing any value)
 - SD-23 (weekly change, properly computed against a captured prior week)
 - SD-24 (set/change a goal, and a real status computed from it)
 - SD-25 (CSV/PDF export of this scorecard, this story)
 
-SD-20 is built here now (source + pulled-time + verified/watch/
-corrected/missing label — see app/metrics/kpi_freshness.py for the full
-four-state rationale). The remaining four are not built here (see issue
-#21 and this story's PR description) — this endpoint still ships
-`goal=None` and `status="unknown"` for every KPI today, since no
-goal-setting endpoint exists yet (SD-24) and fabricating either would be
-exactly the kind of invented number code-quality.md's "never silently as
-zero" rule forbids applied to a different field. `change` is computed
-opportunistically from app/stores/kpi_history.py's existing SD-22 store
-— this call records today's reading there (append-only, same convention
-as every other store in this repo) and diffs it against the immediately
+SD-20 and SD-21 are both built here now. SD-20 adds source + pulled-time
++ verified/watch/corrected/missing label — see
+app/metrics/kpi_freshness.py for the full four-state rationale. SD-21
+adds an optional `role` query param that filters the six KPIs down to
+one of four role views via app/metrics/role_views.py, applied in
+`get_scorecard` after `_build_scorecard` has fully computed the payload
+(including SD-20's freshness fields), so it never recomputes or drops
+any field from a KPI it keeps -- and, since it is applied only in
+`get_scorecard` and never inside `_build_scorecard` itself, SD-25's
+export endpoint below always renders the full six-KPI scorecard
+regardless of role, which is the correct behavior for a shared export.
+The remaining three are not built here (see issue #21 and this story's
+PR description) — this endpoint still ships `goal=None` and
+`status="unknown"` for every KPI today, since no goal-setting endpoint
+exists yet (SD-24) and fabricating either would be exactly the kind of
+invented number code-quality.md's "never silently as zero" rule forbids
+applied to a different field. `change` is computed opportunistically
+from app/stores/kpi_history.py's existing SD-22 store — this call
+records today's reading there (append-only, same convention as every
+other store in this repo) and diffs it against the immediately
 preceding stored reading, so `change` already has real content on a
 company's second and later calls, without this story needing to build
 SD-23's own week-boundary logic.
@@ -82,14 +94,16 @@ import csv
 import io
 from datetime import date, datetime, timezone
 from enum import Enum
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from fpdf import FPDF
 from pydantic import BaseModel
 
 from app.auth.ainative_auth import require_ainative_user
 from app.metrics.headline_kpis import HeadlineKpiValue, calculate_headline_kpis
 from app.metrics.kpi_freshness import classify_freshness
+from app.metrics.role_views import RoleView, get_metrics_by_category
 from app.stores.companies import companies_store
 from app.stores.crm_records import records_for_company
 from app.stores.kpi_history import record_reading, readings_for_kpi
@@ -247,14 +261,33 @@ def _build_scorecard(company_id: str, *, record_history: bool) -> list[Kpi]:
 @router.get("/companies/{company_id}/kpis", response_model=ScorecardResponse)
 async def get_scorecard(
     company_id: str,
+    role: Optional[RoleView] = Query(
+        default=None,
+        description=(
+            "SD-21: filter the scorecard down to one role's view "
+            "(executive, sales, marketing, implementation_and_cs). "
+            "Omit for the full six-KPI scorecard. Filtering never "
+            "changes any KPI's value -- only which KPIs are returned."
+        ),
+    ),
     user: dict = Depends(require_ainative_user),
 ) -> ScorecardResponse:
     """The six headline KPIs for one company (AC: "a scorecard with six
-    headline KPIs"). Scoped strictly by company_id — never reachable
-    through another company's id (row-level security).
+    headline KPIs"), optionally filtered to one role's view (SD-21).
+    Scoped strictly by company_id — never reachable through another
+    company's id (row-level security); role filtering happens after
+    `_build_scorecard` has fully computed this company-scoped payload,
+    so a role view can never leak another company's data by
+    construction, and never alters a single KPI's value.
     """
     _require_company(company_id)
-    return ScorecardResponse(kpis=_build_scorecard(company_id, record_history=True))
+    kpis = _build_scorecard(company_id, record_history=True)
+
+    if role is not None:
+        filtered = get_metrics_by_category([kpi.model_dump() for kpi in kpis], role)
+        kpis = [Kpi(**kpi) for kpi in filtered]
+
+    return ScorecardResponse(kpis=kpis)
 
 
 def _field_or_missing(value: float | str | None) -> str:
