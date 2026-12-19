@@ -37,7 +37,14 @@ from fastapi.testclient import TestClient
 
 from app.auth.ainative_auth import require_ainative_user
 from app.main import app
-from app.stores.alerts import alerts_store, publish_alert
+from app.stores.alerts import (
+    alerts_for_company,
+    alerts_store,
+    publish_alert,
+    set_alert_status,
+    subscribe,
+    unsubscribe,
+)
 from app.stores.companies import companies_store
 
 client = TestClient(app)
@@ -108,6 +115,56 @@ def test_a_person_can_resolve_an_alert():
 
     assert resp.status_code == 200
     assert resp.json()["status"] == "resolved"
+
+
+def test_alerts_for_company_returns_every_published_alert_oldest_first():
+    """Direct store-level coverage: alerts_for_company is not called by
+    any router today, but is a real exported part of this store's API —
+    every alert published for a company, oldest first, scoped strictly
+    by company_id."""
+    company_a = _create_company("Company A")
+    company_b = _create_company("Company B")
+    first = publish_alert(company_a["id"], "First alert")
+    second = publish_alert(company_a["id"], "Second alert")
+    publish_alert(company_b["id"], "Company B's own alert")
+
+    result = alerts_for_company(company_a["id"])
+
+    assert [a.id for a in result] == [first.id, second.id]
+
+
+def test_alerts_for_company_returns_empty_list_for_a_company_with_no_alerts():
+    company = _create_company()
+
+    assert alerts_for_company(company["id"]) == []
+
+
+def test_set_alert_status_returns_none_for_an_unknown_alert():
+    """Direct store-level coverage: set_alert_status's own not-found
+    branch. The HTTP router 404s before ever reaching this, since it
+    checks get_alert first -- so this guard is only exercised by calling
+    the store function directly, same as any other defensive store-level
+    check."""
+    company = _create_company()
+
+    result = set_alert_status(company["id"], "does-not-exist", "resolved")
+
+    assert result is None
+
+
+def test_unsubscribe_is_a_safe_no_op_for_an_already_removed_queue():
+    """Direct store-level coverage: unsubscribe's own docstring guarantee
+    ('Safe to call even if it's already gone') -- calling it twice for
+    the same queue, or for a company with no subscribers at all, must
+    never raise."""
+    company = _create_company()
+    queue = subscribe(company["id"])
+
+    unsubscribe(company["id"], queue)
+    # Second call for the same (now-removed) queue: still a no-op.
+    unsubscribe(company["id"], queue)
+    # A company that never had any subscriber at all: also a no-op.
+    unsubscribe("some-other-company-with-no-subscribers", queue)
 
 
 def test_patch_rejects_an_unknown_status_value():

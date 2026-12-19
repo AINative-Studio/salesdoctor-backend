@@ -196,3 +196,24 @@ def test_investor_read_access_requires_authentication():
 def test_trend_still_404s_for_unknown_company_before_access_check():
     resp = client.get("/companies/does-not-exist/kpis/mrr/trend")
     assert resp.status_code == 404
+
+
+def test_require_section_visible_to_investor_returns_for_a_non_member_non_investor():
+    """Direct unit coverage of the private helper's own not-an-active-
+    investor branch. In the real request flow this is unreachable
+    through the HTTP endpoint -- _require_member_or_active_investor
+    already 403s before this helper ever runs, so by the time it's
+    called the caller is guaranteed to be a member or an active
+    investor. This line only guards a caller who stopped being an active
+    investor in the moment between the two checks (e.g. revoked
+    concurrently) -- defensive, not reachable through a normal request,
+    but still a real branch this function's own logic defines."""
+    from app.routers.kpi_trend import _require_section_visible_to_investor
+
+    company = _create_company()
+    neither_member_nor_investor = {"email": "nobody@example.com"}
+
+    # Must not raise -- the function simply returns, leaving the caller
+    # unrestricted (the caller's own earlier access check, not this
+    # helper, is what actually gates a non-member/non-investor).
+    _require_section_visible_to_investor(company["id"], "mrr", neither_member_nor_investor)

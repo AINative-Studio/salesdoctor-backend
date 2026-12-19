@@ -213,3 +213,33 @@ def test_delivery_is_isolated_per_company_row_level_security(monkeypatch):
     assert "Beta-only move" not in by_to["a@example.com"]
     assert "Beta-only move" in by_to["b@example.com"]
     assert "Acme-only move" not in by_to["b@example.com"]
+
+
+def test_send_moves_email_is_a_real_pass_through_to_the_email_connector(monkeypatch):
+    """Every other test in this file monkeypatches send_moves_email
+    itself, so its own body (the thin pass-through to the email
+    connector) is never actually exercised. This test instead patches
+    the lower-level connector function so the real send_moves_email
+    wrapper runs, proving it genuinely forwards to send_email rather
+    than being a no-op stub. daily_moves_email.py imports send_email by
+    name (`from app.connectors.email_send import send_email`), so the
+    name to patch is this module's own bound reference, not the
+    connector module's attribute."""
+    calls: list[dict] = []
+
+    async def _fake_send_email(to_email: str, subject: str, html_body: str) -> None:
+        calls.append({"to_email": to_email, "subject": subject, "html_body": html_body})
+
+    monkeypatch.setattr(daily_moves_email, "send_email", _fake_send_email)
+
+    company_id = _create_company("Acme Inc")
+    member_id = _add_member(company_id, "sales@example.com", "Sales")
+    set_email_delivery_preference(company_id, member_id, enabled=True)
+    record_move(company_id, "Sales", "kpi", "Follow up with Acme", 9.0)
+
+    asyncio.run(daily_moves_email.run_daily_moves_email())
+
+    assert len(calls) == 1
+    assert calls[0]["to_email"] == "sales@example.com"
+    assert calls[0]["subject"] == daily_moves_email._SUBJECT
+    assert "Follow up with Acme" in calls[0]["html_body"]

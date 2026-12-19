@@ -123,6 +123,28 @@ def test_quarantine_raises_on_http_error(respx_mock):
         asyncio.run(quarantine.quarantine_text("some text"))
 
 
+def test_quarantine_raises_typed_error_on_malformed_response_shape(respx_mock):
+    """A 2xx response missing an expected field (here, 'safe_to_use')
+    must be refused as a typed QuarantineError, not let a raw KeyError
+    leak out or silently treat the call text as safe."""
+    respx_mock.post(
+        "https://api.ainative.studio/api/v1/public/security/quarantine"
+    ).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "sanitized": "cleaned text",
+                "threats_detected": [],
+                "stripped_count": 0,
+                # "safe_to_use" deliberately omitted.
+            },
+        )
+    )
+
+    with pytest.raises(QuarantineError, match="Unexpected quarantine response shape"):
+        asyncio.run(quarantine.quarantine_text("some text"))
+
+
 # ---------------------------------------------------------------------------
 # Combined pipeline: quarantine first, then PII masking -- in that order,
 # so hidden-instruction stripping happens before any masking changes the

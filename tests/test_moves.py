@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 from app.auth.ainative_auth import require_ainative_user
 from app.main import app
 from app.stores.companies import companies_store
-from app.stores.moves import moves_store, record_move
+from app.stores.moves import moves_store, record_move, set_move_done
 
 client = TestClient(app)
 
@@ -215,6 +215,19 @@ def test_checking_a_move_404s_for_unknown_move():
     )
 
     assert resp.status_code == 404
+
+
+def test_set_move_done_returns_none_for_an_unknown_move():
+    """Direct store-level coverage: set_move_done's own not-found branch.
+    The HTTP router 404s before ever reaching this, since it checks
+    get_move first -- so this guard is only exercised by calling the
+    store function directly, same as app/stores/alerts.py's
+    set_alert_status."""
+    company = _create_company()
+
+    result = set_move_done(company["id"], "does-not-exist", True)
+
+    assert result is None
 
 
 def test_checking_a_move_is_scoped_to_its_own_company_row_level_security():

@@ -237,6 +237,21 @@ def test_post_investor_update_returns_422_when_model_reply_tampers_with_a_locked
     assert "99999" not in resp.text.replace(",", "")
 
 
+def test_is_stale_returns_false_for_a_figure_with_no_pulled_at():
+    """Direct unit coverage: `_is_stale`'s own docstring guarantee -- a
+    figure with no `pulled_at` at all is classified as a gap elsewhere
+    (check_freshness's `value is None` branch), never double-counted as
+    stale too. In practice `check_freshness` never calls `_is_stale` for
+    such a figure (the `elif` only runs when `value is not None`, and a
+    recorded value always carries a real `pulled_at`), so this guard is
+    only exercised by calling the function directly."""
+    from app.stores.investor_update import _is_stale
+
+    result = _is_stale(None, now=datetime.now(timezone.utc))
+
+    assert result is False
+
+
 def test_post_investor_update_is_isolated_per_company_row_level_security():
     company_a = _create_company("Company A")
     company_b = _create_company("Company B")

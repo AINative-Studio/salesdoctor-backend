@@ -244,6 +244,20 @@ def test_portfolio_trends_requires_authentication():
     assert resp.status_code == 401
 
 
+def test_invited_company_with_no_mrr_readings_at_all_is_excluded_from_the_portfolio():
+    """A company that actively invited this investor but has never had
+    an MRR reading recorded has nothing to show a trend for -- it is
+    skipped from the portfolio entirely, not included with an empty or
+    fabricated series."""
+    company = _create_company("Acme Inc")
+    _invite(company["id"])
+
+    resp = client.get("/portfolio/trends")
+
+    assert resp.status_code == 200
+    assert resp.json()["trends"] == []
+
+
 def test_company_with_fewer_than_two_readings_has_no_fabricated_comparison():
     """code-quality.md: a value that couldn't be computed shows as
     missing, never silently as zero."""
