@@ -7,6 +7,7 @@ click==8.5.1
 coverage==7.18.0
 cryptography==51.0.1
 fastapi==0.168.3
+fpdf2==2.9.0
 h11==0.16.0
 httpcore==1.0.9
 httptools==0.9.0
@@ -22,6 +23,7 @@ pydantic-settings==2.16.4
 pydantic_core==2.50.5
 Pygments==2.21.0
 psycopg2-binary==2.9.13
+pypdf==7.4.2
 pytest==9.2.0
 pytest-asyncio==1.5.0
 pytest-cov==7.1.0
