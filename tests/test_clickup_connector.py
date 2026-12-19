@@ -148,6 +148,57 @@ def test_fetch_rows_reads_tasks_and_launch_dates(respx_mock):
     assert by_id["task-2"]["launch_date"] is None
 
 
+def test_fetch_rows_follows_pagination_across_multiple_pages(respx_mock):
+    """ClickUp's tasks endpoint pages results (`last_page` is only True on
+    the final page) -- a sync must keep requesting page 1, 2, ... until
+    `last_page` is True or a page comes back with no tasks, not just read
+    page 0 and stop.
+    """
+    page_0 = {
+        "tasks": [
+            {
+                "id": "task-1",
+                "name": "Onboard Acme Inc",
+                "status": {"status": "in progress"},
+                "due_date": "1768435200000",
+            }
+        ],
+        "last_page": False,
+    }
+    page_1 = {
+        "tasks": [
+            {
+                "id": "task-2",
+                "name": "Launch Beta Corp",
+                "status": {"status": "to do"},
+                "due_date": None,
+            }
+        ],
+        "last_page": True,
+    }
+
+    respx_mock.get(_TASKS_URL, params={"page": "0"}).mock(
+        return_value=httpx.Response(200, json=page_0)
+    )
+    respx_mock.get(_TASKS_URL, params={"page": "1"}).mock(
+        return_value=httpx.Response(200, json=page_1)
+    )
+
+    connector = ClickUpConnector(api_key=_API_KEY, company_id="company-x", team_id=_TEAM_ID)
+
+    import asyncio
+
+    async def _collect():
+        return [row async for row in connector.fetch_rows()]
+
+    rows = asyncio.run(_collect())
+
+    assert {row["external_id"] for row in rows} == {"task-1", "task-2"}
+    # Both pages were actually requested, not just the first.
+    requested_pages = {call.request.url.params.get("page") for call in respx_mock.calls}
+    assert requested_pages == {"0", "1"}
+
+
 def test_fetch_rows_only_ever_sends_get_requests_never_a_write(respx_mock):
     """AC / DoD: Read-only connectors -- only GET requests are made; no
     POST/PUT/DELETE ever reaches the ClickUp API."""
