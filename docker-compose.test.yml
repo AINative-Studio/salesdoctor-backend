@@ -1,0 +1,25 @@
+# Disposable Postgres for SD-04's row-level-security test suite only.
+#
+# This is deliberately NOT the DATABASE_URL in .env (that points at this
+# project's real, live, dedicated Postgres instance -- out of scope for
+# this story's test, per the SD-04 issue's own acceptance criteria: "the
+# test runs before any real data is connected"). Spun up and torn down by
+# the `pg_rls` pytest fixture in tests/conftest.py; never used by the app
+# itself outside tests.
+services:
+  salesdoctor-test-postgres:
+    image: postgres:16-alpine
+    container_name: salesdoctor-test-postgres
+    environment:
+      POSTGRES_USER: salesdoctor_test
+      POSTGRES_PASSWORD: salesdoctor_test
+      POSTGRES_DB: salesdoctor_test
+    ports:
+      - "55432:5432"
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U salesdoctor_test -d salesdoctor_test"]
+      interval: 1s
+      timeout: 3s
+      retries: 30
