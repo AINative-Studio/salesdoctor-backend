@@ -38,6 +38,7 @@ from app.routers.connections import router as connections_router
 from app.routers.engagement import router as engagement_router
 from app.routers.enterprise_outliers import router as enterprise_outliers_router
 from app.routers.first_read import router as first_read_router
+from app.routers.headline_kpi_selection import router as headline_kpi_selection_router
 from app.routers.help_offers import router as help_offers_router
 from app.routers.help_requests import router as help_requests_router
 from app.routers.investor_update import router as investor_update_router
@@ -82,6 +83,7 @@ app.include_router(connections_router)
 app.include_router(engagement_router)
 app.include_router(enterprise_outliers_router)
 app.include_router(first_read_router)
+app.include_router(headline_kpi_selection_router)
 app.include_router(help_offers_router)
 app.include_router(help_requests_router)
 app.include_router(investor_update_router)

@@ -43,6 +43,26 @@ preceding stored reading, so `change` already has real content on a
 company's second and later calls, without this story needing to build
 SD-23's own week-boundary logic.
 
+SD-51 (As a founder, I want to choose five or six headline KPIs, so that
+the scorecard shows what we track) is also built here now: `get_scorecard`
+filters its already-computed six-KPI payload down to whichever five or
+six keys this company has chosen via PUT /companies/{id}/headline-kpis
+(app/routers/headline_kpi_selection.py, app/stores/headline_kpi_selection.py)
+-- all six when no selection has ever been saved. This filter is applied
+the same way, and for the same reason, as SD-21's `role` filter just
+above: after `_build_scorecard` has fully computed the payload, as a
+pure filter-by-key that drops KPIs without ever recomputing or mutating
+one it keeps (app/metrics/role_views.py's own stated rule: "filtering a
+list by a fixed key never mutates an element"). It runs before the
+optional `role` filter, so a role view is always a further narrowing of
+this company's own chosen set, never a way to see a KPI the company
+deliberately dropped. Same as `role`, this selection filter is applied
+only in `get_scorecard` and never inside `_build_scorecard` itself, so
+SD-25's export endpoint below continues to always render the full
+six-KPI scorecard regardless of any company's selection -- the same
+"shared export always shows everything" behavior SD-21 already
+established for role views, now extended to this filter too.
+
 `source_status` is a new, separate field from SD-24's `status`
 (goal-based on_track/behind/unknown) — the two answer different
 questions ("can I trust this number's freshness" vs. "are we hitting
@@ -106,6 +126,7 @@ from app.metrics.kpi_freshness import classify_freshness
 from app.metrics.role_views import RoleView, get_metrics_by_category
 from app.stores.companies import companies_store
 from app.stores.crm_records import records_for_company
+from app.stores.headline_kpi_selection import selected_kpis_for
 from app.stores.kpi_history import record_reading, readings_for_kpi
 from app.stores.kpis import goal_for
 from app.stores.sync_runs import latest_run
@@ -273,15 +294,20 @@ async def get_scorecard(
     user: dict = Depends(require_ainative_user),
 ) -> ScorecardResponse:
     """The six headline KPIs for one company (AC: "a scorecard with six
-    headline KPIs"), optionally filtered to one role's view (SD-21).
-    Scoped strictly by company_id — never reachable through another
-    company's id (row-level security); role filtering happens after
-    `_build_scorecard` has fully computed this company-scoped payload,
-    so a role view can never leak another company's data by
-    construction, and never alters a single KPI's value.
+    headline KPIs"), filtered down to this company's chosen headline
+    KPIs (SD-51 -- all six if no selection has ever been saved), then
+    optionally filtered further to one role's view (SD-21). Scoped
+    strictly by company_id — never reachable through another company's
+    id (row-level security); both filters happen after `_build_scorecard`
+    has fully computed this company-scoped payload, so neither can leak
+    another company's data by construction, and neither alters a single
+    KPI's value.
     """
     _require_company(company_id)
     kpis = _build_scorecard(company_id, record_history=True)
+
+    chosen = set(selected_kpis_for(company_id))
+    kpis = [kpi for kpi in kpis if kpi.kpi in chosen]
 
     if role is not None:
         filtered = get_metrics_by_category([kpi.model_dump() for kpi in kpis], role)
