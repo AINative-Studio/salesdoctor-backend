@@ -14,6 +14,7 @@ import app.connectors.intercom  # noqa: F401 - SD-92: registers the "intercom" c
 import app.connectors.linear  # noqa: F401 - SD-91: registers the "linear" connector
 import app.connectors.mercury_connector  # noqa: F401 - SD-69a: registers the "mercury" connector
 import app.connectors.quickbooks  # noqa: F401 - SD-68: registers the "quickbooks" connector
+import app.connectors.zerobooks  # noqa: F401 - SD-86: registers the "zerobooks" connector
 import app.connectors.pipedrive  # noqa: F401 - SD-93: registers the "pipedrive" connector
 import app.connectors.salesforce  # noqa: F401 - SD-66: registers the "salesforce" connector
 import app.connectors.serviceos  # noqa: F401 - SD-87: registers the "serviceos" connector

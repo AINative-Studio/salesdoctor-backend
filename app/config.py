@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     ainative_project_id: str = ""
     ainative_organization_id: str = ""
     ainative_api_key: str = ""
+    zerobooks_base_url: str = "https://books.ainative.studio"
     database_url: str = ""
 
     # SD-08: key for encrypting connector credentials at rest (AES-256-GCM,
