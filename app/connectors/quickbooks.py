@@ -4,116 +4,81 @@ category show.
 AC: "A sync reads expenses by category, read-only, using the platform
 Ledger connection."
 
-Read-only: only GET requests to QuickBooks Online's query endpoint are ever
-made. Expenses are `Purchase` transactions; each account-based line becomes
-one stored row carrying its category (the line's account name) and amount,
-upserted by `<purchase id>:<line id>` so a rerun overwrites in place.
+core's Ledger already holds the QuickBooks connection (OAuth, token refresh,
+sync into its fact tables). This connector reads the result through
+`GET /api/v1/ledger/kpis/breakdowns?type=expense&group_by=category_id`
+instead of calling Intuit itself, so no QuickBooks credential or token
+lives in this service. Authentication is this service's platform AINative
+API key (same pattern as app/connectors/ledger_kpis.py); Ledger resolves the
+organization server-side from that key.
 
-Credential shape: SD-08's vault holds one string per tool, so the
-QuickBooks credential is a JSON object `{"realm_id": ..., "access_token":
-...}`. Real calls stay blocked until the Intuit app leaves Development keys
-(core#7624); nothing here changes that.
-
-DoD: "No AI arithmetic" -- amounts are read and stored as Intuit returns
-them; nothing is summed or transformed here.
+Read-only: GET only. No AI arithmetic: category amounts are stored exactly
+as Ledger returns them.
 """
 from __future__ import annotations
 
-import json
 from typing import AsyncGenerator, Optional
 
 import httpx
 
+from app.config import settings
 from app.connectors.base import BaseConnector
 from app.connectors.registry import register_connector
 from app.stores.crm_records import upsert_record
 
-_BASE_URL = "https://quickbooks.api.intuit.com/v3/company"
-_TIMEOUT_SECONDS = 20.0
-_PAGE_SIZE = 1000
-_MINOR_VERSION = "70"
+_TIMEOUT_SECONDS = 15.0
+_PATH = "/api/v1/ledger/kpis/breakdowns"
+_PARAMS = {"type": "expense", "group_by": "category_id"}
+
+
+def _base_url() -> str:
+    return settings.ainative_verify_url.split("/api/v1/")[0]
 
 
 @register_connector
 class QuickBooksConnector(BaseConnector):
-    """Read-only QuickBooks Online connector: expenses by category."""
+    """Read-only expenses-by-category via the platform Ledger connection."""
 
     tool = "quickbooks"
 
     def __init__(self, api_key: Optional[str] = None, company_id: Optional[str] = None) -> None:
+        # api_key is accepted for the shared constructor contract and
+        # ignored: the platform key in settings authenticates to Ledger.
         super().__init__()
-        self._api_key = api_key
         self._company_id = company_id
 
-    def _credentials(self) -> tuple[str, str]:
-        """Return (realm_id, access_token), refusing to proceed without a
-        well-formed credential so no Intuit call is ever made blind."""
-        if not self._api_key:
-            raise ValueError("No QuickBooks credential configured for this company")
-        try:
-            parsed = json.loads(self._api_key)
-            realm_id = str(parsed["realm_id"])
-            token = str(parsed["access_token"])
-        except (ValueError, KeyError, TypeError):
-            raise ValueError("QuickBooks credential must be JSON with realm_id and access_token")
-        if not realm_id or not token:
-            raise ValueError("QuickBooks credential must be JSON with realm_id and access_token")
-        return realm_id, token
-
     @staticmethod
-    def _headers(token: str) -> dict:
-        return {"Authorization": f"Bearer {token}", "Accept": "application/json"}
+    def _headers() -> dict:
+        if not settings.ainative_api_key:
+            raise ValueError("No platform AINative API key configured for the Ledger connection")
+        return {"X-API-Key": settings.ainative_api_key, "Accept": "application/json"}
+
+    async def _get_breakdown(self) -> list[dict]:
+        headers = self._headers()
+        async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS) as client:
+            resp = await client.get(f"{_base_url()}{_PATH}", params=_PARAMS, headers=headers)
+        resp.raise_for_status()
+        return resp.json().get("data", []) or []
 
     async def test_connection(self) -> bool:
         try:
-            realm_id, token = self._credentials()
-        except ValueError:
+            await self._get_breakdown()
+            return True
+        except (ValueError, httpx.HTTPError):
             return False
-        try:
-            async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS) as client:
-                resp = await client.get(
-                    f"{_BASE_URL}/{realm_id}/query",
-                    params={"query": "select * from CompanyInfo", "minorversion": _MINOR_VERSION},
-                    headers=self._headers(token),
-                )
-            return resp.status_code == 200
-        except httpx.HTTPError:
-            return False
-
-    def _store(self, external_id: str, data: dict) -> None:
-        if self._company_id is not None:
-            upsert_record(self._company_id, self.tool, "expense", external_id, data)
 
     async def fetch_rows(self) -> AsyncGenerator[dict, None]:
-        realm_id, token = self._credentials()
-        start = 1
-        async with httpx.AsyncClient(timeout=_TIMEOUT_SECONDS) as client:
-            while True:
-                resp = await client.get(
-                    f"{_BASE_URL}/{realm_id}/query",
-                    params={
-                        "query": f"select * from Purchase STARTPOSITION {start} MAXRESULTS {_PAGE_SIZE}",
-                        "minorversion": _MINOR_VERSION,
-                    },
-                    headers=self._headers(token),
-                )
-                resp.raise_for_status()
-                purchases = (resp.json().get("QueryResponse") or {}).get("Purchase", []) or []
-                for purchase in purchases:
-                    for line in purchase.get("Line", []) or []:
-                        detail = line.get("AccountBasedExpenseLineDetail")
-                        if not detail:
-                            continue
-                        external_id = f"{purchase.get('Id')}:{line.get('Id')}"
-                        row = {
-                            "record_type": "expense",
-                            "external_id": external_id,
-                            "category": (detail.get("AccountRef") or {}).get("name"),
-                            "amount": line.get("Amount"),
-                            "date": purchase.get("TxnDate"),
-                        }
-                        self._store(external_id, row)
-                        yield row
-                if len(purchases) < _PAGE_SIZE:
-                    break
-                start += _PAGE_SIZE
+        for item in await self._get_breakdown():
+            category_id = item.get("category_id")
+            external_id = f"{category_id}:{item.get('period_id')}"
+            row = {
+                "record_type": "expense",
+                "external_id": external_id,
+                "category": item.get("category_name"),
+                "amount": item.get("expense_amount"),
+                "transaction_count": item.get("transaction_count"),
+                "period_id": item.get("period_id"),
+            }
+            if self._company_id is not None:
+                upsert_record(self._company_id, self.tool, "expense", external_id, row)
+            yield row
