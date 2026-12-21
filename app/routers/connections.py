@@ -5,11 +5,14 @@ SD-08: Paste (and remove) an API key or access token for a tool.
 SD-10: POST /companies/{id}/connections/{tool}/test, a one-shot check of
 whether a saved key works and whether it has write access.
 SD-12: GET /companies/{id}/sync-runs, a log of every sync run.
+SD-09: DELETE above also revokes upstream access for an OAuth-backed tool
+(google_analytics, google_ads) -- see app/routers/oauth_connections.py for
+the oauth/start and oauth/callback routes themselves.
 
 Endpoints:
 - GET    /companies/{id}/connections               (SD-07)
 - PUT    /companies/{id}/connections/{tool}        (SD-08)
-- DELETE /companies/{id}/connections/{tool}        (SD-08)
+- DELETE /companies/{id}/connections/{tool}        (SD-08, SD-09 revoke)
 - POST   /companies/{id}/connections/{tool}/test   (SD-10)
 - POST   /companies/{id}/connections/{tool}/sync   (SD-11)
 - GET    /companies/{id}/connections/{tool}/status (SD-11)
@@ -50,8 +53,10 @@ from pydantic import BaseModel, Field
 
 from app.auth.ainative_auth import require_ainative_user
 from app.connectors.base import BaseConnector, ConnectorStatus, SyncRun
+from app.connectors.google_oauth import is_google_oauth_tool
 from app.connectors.registry import CONNECTOR_REGISTRY
 from app.credential_vault import decrypt_value, encrypt_value, mask_value
+from app.routers.oauth_connections import revoke_oauth_credential
 from app.stores.companies import companies_store
 from app.stores.connection_credentials import connection_credentials_store
 from app.stores.sync_runs import all_runs, latest_run, record_run
@@ -188,8 +193,19 @@ async def delete_connection_key(
     user: dict = Depends(require_ainative_user),
 ) -> ConnectionKeyResponse:
     """Remove a previously saved key for a tool. AC: "A key can be removed
-    or replaced" — this covers removal; PUT above covers replace."""
+    or replaced" — this covers removal; PUT above covers replace.
+
+    SD-09 AC: "Disconnecting revokes the access." For a Google-OAuth-backed
+    tool (google_analytics, google_ads), the stored access/refresh token is
+    revoked at Google (app.connectors.google_oauth.revoke_token, via
+    revoke_oauth_credential) before the local credential is removed. A
+    plain API-key tool (e.g. hubspot) has no upstream OAuth grant, so
+    revoke_oauth_credential is a no-op for it -- never calls out to Google.
+    """
     _require_company(company_id)
+
+    if is_google_oauth_tool(tool):
+        await revoke_oauth_credential(company_id, tool)
 
     existing = connection_credentials_store.pop((company_id, tool), None)
     if existing is None:
